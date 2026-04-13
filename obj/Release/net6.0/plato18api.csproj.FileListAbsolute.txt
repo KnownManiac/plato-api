@@ -169,3 +169,8 @@
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/obj/Release/net6.0/plato18api.pdb
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/obj/Release/net6.0/plato18api.genruntimeconfig.cache
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/obj/Release/net6.0/ref/plato18api.dll
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/bin/Release/net6.0/publish/publish/web.config
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/bin/Release/net6.0/publish/publish/appsettings.Development.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/bin/Release/net6.0/publish/publish/appsettings.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/bin/Release/net6.0/publish/publish/plato18api.deps.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/bin/Release/net6.0/publish/publish/plato18api.runtimeconfig.json
