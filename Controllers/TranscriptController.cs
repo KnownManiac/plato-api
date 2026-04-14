@@ -254,7 +254,8 @@ public class TranscriptController : ControllerBase
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic."));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
-        give me a lesson transcript for the topic {topic} including images, YouTube videos, generated manim based animations, quiz questions and recommendations strictly similar to the below json template.If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. Similary, if manim animation is needed, please only give a super detailed prompt to send back to you. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. Keep animations as close to the end as possible since they take a while to generate in the background. And 2 animations are enough in a lesson.
+        give me a lesson transcript for the topic {topic} including google images, generated images, YouTube videos, generated manim based animations, quiz questions, interactive questions, and recommendations strictly similar to the below json template.If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. Similary, if manim animation is needed, please only give a super detailed prompt to send back to you. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. Keep animations as close to the end as possible since they take a while to generate in the background. And 2 animations are enough in a lesson. For genimage, make sure to have atleast 2-3 lines of text field to speak (natural like a teacher would use it to explain the concept. DO NOT say things like 'here is a generated image' which sounds very AI) and a detailed prompt for image generation in url field. Keep the generated image kids friendly like it's from a science book. 
+        interactive questions should be atleast 4-5 in number. They are meant to make the lesson more interactive. They should be checking what the student already knows. Make sure the interactive questions are dispersed evenly across the lesson and not concentrated in one part of the lesson.
         
         output template:
         [
@@ -263,7 +264,10 @@ public class TranscriptController : ControllerBase
         {{ ""text"": ""How was the Pythagoras theorem lesson."", ""module"": ""avatar"" }},
         {{ ""text"": ""Time for a quick test on Pythagoras theorem."", ""module"": ""quiz"", ""question"":""What is the sum of square of the other two sides?"",""answer"":""hypotenuse"",""options"":""sideA; sideB; hypotenuse; center"" }},
         {{ ""text"": ""Here is a visual proof of the Pythagoras theorem."", ""module"": ""image"", ""url"": ""Pythagoras Theorem Proof images"" }},
+        {{ ""text"": ""Do you know what the longer side of the triangle is called?"", ""module"": ""interactivequestion"", ""url"": ""hypotenuse"" }},
+        {{ ""text"": ""As you can see in this graphic, pythagoras theorem is significant. The three sides of the triangle are shown here"", ""module"": ""genimage"", ""url"": ""Pythagoras Theorem Proof images"" }},
         {{ ""text"": ""Here is a visual proof of the Pythagoras theorem."", ""module"": ""manim"", ""url"": ""Proof video is to be created. One labeled triangle and 3 squares each aligned on one side of triangle"" }},
+        {{ ""text"": ""Do you know what the shorter side of the triangle is called?"", ""module"": ""interactivequestion"", ""url"": ""shorter side"" }},
         {{ ""text"": ""Watch this video to see a practical application."", ""module"": ""video"", ""url"": ""Practical example of pythagoras theorem video"" }},
         {{ ""text"": ""Here is a visual usage of the Pythagoras theorem formula."", ""module"": ""manim"", ""url"": ""A video explaining the formula with example numbers"" }},
         {{ ""text"": ""To summarise, pythagoras theorem is crucial in its real world applications"", ""module"": ""avatar"" }},
@@ -279,6 +283,106 @@ public class TranscriptController : ControllerBase
         // Return the response
         var reply = response.Value.Choices.First().Message.Content;
         return reply;
+    }
+
+    [HttpGet("CheckAnswer")]
+    public async Task<bool> CheckAnswer([FromQuery] string userAnswer, [FromQuery] string correctAnswer)
+    {
+        isUserAnAllowedTester();
+
+        var chatCompletionsOptions = new ChatCompletionsOptions
+        {
+            Temperature = 0.001f,
+            MaxTokens = 10
+        };
+
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are an answer evaluator. Respond with only 'true' or 'false'."));
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
+            $"Does the student's answer semantically match the correct answer?\nStudent answer: {userAnswer}\nCorrect answer: {correctAnswer}\nReply with only 'true' if the meaning is the same or equivalent, or 'false' if it is not."));
+
+        var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions);
+        var reply = response.Value.Choices.First().Message.Content.Trim().ToLower();
+        return reply.Contains("true");
+    }
+
+    [HttpGet("CheckAnswerWithExplanation")]
+    public async Task<IActionResult> CheckAnswerWithExplanation([FromQuery] string userAnswer, [FromQuery] string correctAnswer, [FromQuery] string question, [FromQuery] string topic)
+    {
+        isUserAnAllowedTester();
+
+        // Step 1: Semantic match check
+        var matchOptions = new ChatCompletionsOptions
+        {
+            Temperature = 0.001f,
+            MaxTokens = 10
+        };
+        matchOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are an answer evaluator. Respond with only 'true' or 'false'."));
+        matchOptions.Messages.Add(new ChatMessage(ChatRole.User,
+            $"Does the student's answer semantically match the correct answer?\nStudent answer: {userAnswer}\nCorrect answer: {correctAnswer}\nReply with only 'true' if the meaning is the same or equivalent, or 'false' if it is not."));
+        var matchResponse = await _openAiClient.GetChatCompletionsAsync("gpt-5", matchOptions);
+        bool isCorrect = matchResponse.Value.Choices.First().Message.Content.Trim().ToLower().Contains("true");
+
+        // Step 2: Generate explanation text for the avatar to speak
+        var explanationOptions = new ChatCompletionsOptions
+        {
+            Temperature = 0.7f,
+            MaxTokens = 80
+        };
+        explanationOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a friendly, enthusiastic school teacher speaking directly to a student. Keep responses short and warm — 1 to 2 sentences only."));
+        explanationOptions.Messages.Add(new ChatMessage(ChatRole.User,
+            $"We are in a lesson about \"{topic}\". The question asked was: \"{question}\". The correct answer is: \"{correctAnswer}\". The student answered: \"{userAnswer}\". They were {(isCorrect ? "correct" : "incorrect")}. Give a brief spoken explanation of why this is the answer, connecting it to the lesson topic, in a way a teacher would say it out loud to a student. Do not start with 'The correct answer is' — assume the answer is already shown on screen."));
+        var explanationResponse = await _openAiClient.GetChatCompletionsAsync("gpt-5", explanationOptions);
+        string explanation = explanationResponse.Value.Choices.First().Message.Content.Trim();
+
+        // Step 3: Generate image prompt and fetch image
+        string imageUrl = "";
+        try
+        {
+            string imagePrompt = await CallOpenAPIForAnswerImagePrompt(correctAnswer, question, topic);
+            string falApiKey = _secretsConfig.falAiKey;
+            string falEndpoint = "https://fal.run/fal-ai/flux-2";
+
+            using var httpClient = new HttpClient();
+            httpClient.DefaultRequestHeaders.Add("Authorization", $"Key {falApiKey}");
+            var requestBody = new { prompt = imagePrompt, image_size = "landscape_4_3", num_images = 1 };
+            var json = JsonSerializer.Serialize(requestBody);
+            var content = new StringContent(json, Encoding.UTF8, "application/json");
+            var falResponse = await httpClient.PostAsync(falEndpoint, content);
+            var responseBody = await falResponse.Content.ReadAsStringAsync();
+            if (falResponse.IsSuccessStatusCode)
+            {
+                using var doc = JsonDocument.Parse(responseBody);
+                imageUrl = doc.RootElement.GetProperty("images")[0].GetProperty("url").GetString() ?? "";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"CheckAnswerWithExplanation image generation error: {ex.Message}");
+        }
+
+        return Ok(new { isCorrect, imageUrl, explanation });
+    }
+
+    private async Task<string> CallOpenAPIForAnswerImagePrompt(string answer, string question, string topic)
+    {
+        var chatCompletionsOptions = new ChatCompletionsOptions
+        {
+            Temperature = 0.7f,
+            MaxTokens = 300
+        };
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a creative prompt writer for an educational image generator used in a school app for children."));
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
+            $@"We are in a lesson about ""{topic}"". A student was asked the question: ""{question}"". The correct answer is: ""{answer}"".
+Write a vivid image generation prompt for a colorful, fun, school-style illustration that visually represents this answer in the context of the lesson topic.
+The image should look like a bright educational poster or a page from a children's textbook — bold colors, clear shapes, friendly and engaging.
+Style: flat illustration, vibrant palette, primary colors, simple shapes, cheerful school aesthetic.
+No text, letters, symbols, or numbers should appear anywhere in the image.
+Surfaces, signs, boards, and books must remain blank.
+Do not reference real people or political figures. Focus on the concept visually.
+Return only the image prompt, no extra explanation."));
+
+        var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions);
+        return response.Value.Choices.First().Message.Content.Trim();
     }
 
     [HttpGet("GetDoubtAnswerTranscript")]
@@ -789,6 +893,63 @@ public class TranscriptController : ControllerBase
     }
 
 
+    [HttpGet("GenerateSlideImage")]
+    public async Task<IActionResult> GenerateSlideImage([FromQuery] string prompt)
+    {
+        isUserAnAllowedTester();
+        string falApiKey = _secretsConfig.falAiKey;
+        string falEndpoint = "https://fal.run/fal-ai/flux-2";
+
+        while (true)
+        {
+            try
+            {
+                using var httpClient = new HttpClient();
+                httpClient.DefaultRequestHeaders.Add("Authorization", $"Key {falApiKey}");
+
+                var requestBody = new
+                {
+                    prompt = prompt,
+                    image_size = "landscape_4_3",
+                    num_images = 1
+                };
+
+                var json = JsonSerializer.Serialize(requestBody);
+                var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+                var response = await httpClient.PostAsync(falEndpoint, content);
+                var responseBody = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"fal.ai response: {responseBody}");
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    Console.WriteLine($"fal.ai error ({response.StatusCode}): {responseBody}");
+                    continue;
+                }
+
+                using var doc = JsonDocument.Parse(responseBody);
+                var imageUrl = doc.RootElement
+                    .GetProperty("images")[0]
+                    .GetProperty("url")
+                    .GetString() ?? "";
+
+                if (string.IsNullOrWhiteSpace(imageUrl))
+                {
+                    Console.WriteLine("fal.ai returned empty image URL, retrying...");
+                    continue;
+                }
+
+                return Ok(new { url = imageUrl });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"GenerateSlideImage error: {ex.Message}");
+                continue;
+            }
+        }
+    }
+
+
     [HttpGet("GenerateImageDescription")]
     public async Task<ImageDescriptionResponse> GenerateImageDescription([FromQuery] string prompt, [FromQuery] string topic, [FromQuery] List<string> imgUrls, string transcriptCovered)
     {
@@ -855,6 +1016,16 @@ public class TranscriptController : ControllerBase
             {
                 exceptionMessage = ex.Message;
                 Console.WriteLine(exceptionMessage);
+                Console.WriteLine("Error in Video Generation");
+                count++;
+                if (count == 3)
+                {
+                    return new ManimVideoResponse()
+                    {
+                        Url = "error",
+                        NewCaption = "error"
+                    };
+                }
                 continue;
             }
 
