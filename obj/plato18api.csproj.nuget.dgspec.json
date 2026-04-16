@@ -1,17 +1,17 @@
 {
   "format": 1,
   "restore": {
-    "/Users/girinathravichandran/Desktop/stealth/code/plato18/plato18api/plato18api.csproj": {}
+    "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj": {}
   },
   "projects": {
-    "/Users/girinathravichandran/Desktop/stealth/code/plato18/plato18api/plato18api.csproj": {
+    "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/Users/girinathravichandran/Desktop/stealth/code/plato18/plato18api/plato18api.csproj",
+        "projectUniqueName": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj",
         "projectName": "plato18api",
-        "projectPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18/plato18api/plato18api.csproj",
+        "projectPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj",
         "packagesPath": "/Users/girinathravichandran/.nuget/packages/",
-        "outputPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18/plato18api/obj/",
+        "outputPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/obj/",
         "projectStyle": "PackageReference",
         "configFilePaths": [
           "/Users/girinathravichandran/.nuget/NuGet/NuGet.Config"
@@ -42,13 +42,49 @@
               "target": "Package",
               "version": "[1.0.0-beta.6, )"
             },
+            "Azure.Extensions.AspNetCore.Configuration.Secrets": {
+              "target": "Package",
+              "version": "[1.4.0, )"
+            },
             "Azure.Identity": {
               "target": "Package",
-              "version": "[1.13.1, )"
+              "version": "[1.13.2, )"
+            },
+            "Azure.Security.KeyVault.Secrets": {
+              "target": "Package",
+              "version": "[4.7.0, )"
+            },
+            "Azure.Storage.Blobs": {
+              "target": "Package",
+              "version": "[12.23.0, )"
+            },
+            "Dapper": {
+              "target": "Package",
+              "version": "[2.1.66, )"
+            },
+            "Microsoft.AspNetCore.Authentication.JwtBearer": {
+              "target": "Package",
+              "version": "[6.0.25, )"
+            },
+            "Microsoft.Azure.Cosmos": {
+              "target": "Package",
+              "version": "[3.47.0, )"
+            },
+            "Newtonsoft.Json": {
+              "target": "Package",
+              "version": "[13.0.3, )"
+            },
+            "QDrant.Client": {
+              "target": "Package",
+              "version": "[1.15.1, )"
             },
             "Swashbuckle.AspNetCore": {
               "target": "Package",
               "version": "[6.5.0, )"
+            },
+            "System.Data.SqlClient": {
+              "target": "Package",
+              "version": "[4.9.0, )"
             }
           },
           "imports": [
