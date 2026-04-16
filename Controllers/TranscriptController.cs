@@ -253,12 +253,14 @@ public class TranscriptController : ControllerBase
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic."));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
-        give me a lesson transcript for the topic {topic} including google images, generated images, YouTube videos, generated manim based animations, quiz questions, interactive questions, and recommendations strictly similar to the below json template.If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. Similary, if manim animation is needed, please only give a super detailed prompt to send back to you. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. Keep animations as close to the end as possible since they take a while to generate in the background. And 2 animations are enough in a lesson. For genimage, make sure to have atleast 2-3 lines of text field to speak (natural like a teacher would use it to explain the concept. DO NOT say things like 'here is a generated image' which sounds very AI) and a detailed prompt for image generation in url field. Keep the generated image kids friendly like it's from a science book. 
+        give me a lesson transcript for the topic {topic} including google images, generated images, YouTube videos, generated manim based animations, quiz questions, interactive questions, and recommendations strictly similar to the below json template.If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. Similary, if manim animation is needed, please only give a super detailed prompt to send back to you. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. Keep animations as close to the end as possible since they take a while to generate in the background. And 2 animations are enough in a lesson. For genimage, make sure to have atleast 2-3 lines of text field to speak (natural like a teacher would use it to explain the concept. DO NOT say things like 'here is a generated image' which sounds very AI) and a detailed prompt for image generation in url field. Keep the generated image kids friendly like it's from a science book.
+        For avatar modules, the text field must be at least 2-3 full sentences that clearly and elaborately explain the concept shown in the slide — think of it as a teacher narrating the slide content out loud, not just labeling it. The text should connect the bullet points or formula on screen into a flowing explanation. For image modules, the text field must also be at least 2-3 sentences describing what the image shows and why it matters to the topic — never just one line like 'here is an image of X'.
         interactive questions should be atleast 4-5 in number. They are meant to make the lesson more interactive. They should be checking what the student already knows. Make sure the interactive questions are dispersed evenly across the lesson and not concentrated in one part of the lesson. For avatar modules, url must have at least 2 items separated by |; optionally start with title: for a bold heading (e.g. title:Pythagoras Theorem); plain items are rendered as bullets; prefix any LaTeX expression with formula: to render it as a math formula (e.g. formula:a^2 + b^2 = c^2); you can freely mix bullets and formula: items in one slide (e.g. title:Quadratic Formula|Two solutions exist|formula:x = \frac{{-b \pm \sqrt{{b^2-4ac}}}}{{2a}}).
+        Keep the lesson language natural and kid friendly and should seem like you are talking to the student.
 
         output template:
         [
-        {{ ""text"": ""Click Continue"", ""module"": ""start"" }},
+        {{ ""text"": ""Let's get started!"", ""module"": ""start"" }},
         {{ ""text"": ""Today, we are learning about the Pythagoras theorem."", ""module"": ""avatar"", ""url"": ""title:Pythagoras Theorem|Relates the three sides of a right triangle|One of the most famous theorems in mathematics"" }},
         {{ ""text"": ""Pythagoras theorem states the square of sides summed is square of hypotenuse"", ""module"": ""avatar"", ""url"": ""title:The Theorem|The relationship between the sides|formula:a^2 + b^2 = c^2"" }},
         {{ ""text"": ""Time for a quick test on Pythagoras theorem."", ""module"": ""quiz"", ""question"":""What is the sum of square of the other two sides?"",""answer"":""hypotenuse"",""options"":""sideA; sideB; hypotenuse; center"" }},
@@ -954,7 +956,7 @@ Return only the image prompt, no extra explanation."));
     {
         isUserAnAllowedTester();
         Console.WriteLine(imgUrls);
-        prompt = $"given than we found this image by looking for {prompt}, what more details can you add to this information that can be taught to students as part of a lesson on {topic}. To avoid repetition, keep in mind that the lesson content covered so far is {transcriptCovered}. Modify the input caption appropriately and return only the new caption without any title or exta words. Explain in less than 50 words";
+        prompt = $"given than we found this image by looking for {prompt}, what more details can you add to this information that can be taught to students as part of a lesson on {topic}. To avoid repetition, keep in mind that the lesson content covered so far is {transcriptCovered}. Modify the input caption appropriately and return only the new caption without any title or exta words. Explain in less than 50 words. Also don't say AI like things like this image illustrates, highlights etc. It should be natural. This is part of a lesson a teacher teaches and this is a video slide. So keep it second person and explain it well";
         ImageDescriptionResponse modifiedCaptionUrlList = await GenerateImageDescriptionOpenAIHelper(prompt, imgUrls);
         return modifiedCaptionUrlList;
     }
@@ -975,7 +977,7 @@ Return only the image prompt, no extra explanation."));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a caption enhancing assistant for videos. Don't say anything lie Stay tuned for more insights into the applications of this law in our next video because you should not worry or talk about the youtube channel, next video and so on. Your job is to only give an enhanced caption to a user learning about a topic through this video as part of a different lesson plan. Also, start with 'In this video'"));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
-            The user has to be shown a youtube video. The current video caption is {lessonText}. The title of the video is {title}. The description of the video is {description}. The available trascript is {transcript}. Please use this and create a new caption can be upto 3-4 lines."));
+            The user has to be shown a youtube video. The current video caption is {lessonText}. The title of the video is {title}. The description of the video is {description}. The available trascript is {transcript}. Please use this and create a new caption can be upto 3-4 lines. Don't say things like this video illustrates or highlights etc which are robotic and AI like. It should be natural. This is part of a lesson a teacher teaches and this is a video slide. So keep it second person and explain it well."));
 
         // Get chat completions
 
@@ -1125,23 +1127,40 @@ Return only the image prompt, no extra explanation."));
 
 
     [HttpPost("synthesize")]
-    public async Task<IActionResult> SynthesizeSpeech([FromBody] SynthesizeRequest request)
+    public async Task<IActionResult> SynthesizeSpeech([FromBody] ElevenLabsSynthesizeRequest request)
     {
-        if (request == null || request.Input == null || request.Voice == null || request.AudioConfig == null)
+        if (request == null || string.IsNullOrWhiteSpace(request.Text))
         {
             return BadRequest("Invalid request payload.");
         }
-        string apiKey = _secretsConfig.TtsApiKey;
 
-        var googleApiUrl = $"https://texttospeech.googleapis.com/v1beta1/text:synthesize?key={apiKey}";
+        string apiKey = _secretsConfig.ElevenLabsApiKey;
+        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
+        string elevenLabsUrl = $"https://api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps";
 
-        var jsonPayload = JsonSerializer.Serialize(request);
+        Console.WriteLine(elevenLabsUrl);
+        var elevenLabsBody = new
+        {
+            text = request.Text,
+            model_id = "eleven_monolingual_v1",
+            voice_settings = new
+            {
+                stability = 0.5,
+                similarity_boost = 0.75
+            }
+        };
+
+        var jsonPayload = JsonSerializer.Serialize(elevenLabsBody);
         var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+
         using (var httpClient = new HttpClient())
         {
+            httpClient.DefaultRequestHeaders.Add("xi-api-key", apiKey);
+            httpClient.DefaultRequestHeaders.Add("Accept", "application/json");
+
             try
             {
-                var response = await httpClient.PostAsync(googleApiUrl, content);
+                var response = await httpClient.PostAsync(elevenLabsUrl, content);
                 var responseBody = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
@@ -1149,7 +1168,54 @@ Return only the image prompt, no extra explanation."));
                     return StatusCode((int)response.StatusCode, responseBody);
                 }
 
-                return Ok(JsonSerializer.Deserialize<SynthesizeResponse>(responseBody));
+                var elevenLabsResponse = JsonSerializer.Deserialize<ElevenLabsResponse>(responseBody);
+                if (elevenLabsResponse == null || elevenLabsResponse.AudioBase64 == null || elevenLabsResponse.Alignment == null)
+                {
+                    return StatusCode(500, "Invalid response from ElevenLabs.");
+                }
+
+                // Group character-level alignment into word-level timing
+                var chars = elevenLabsResponse.Alignment.Characters;
+                var startTimes = elevenLabsResponse.Alignment.CharacterStartTimesSeconds;
+                var endTimes = elevenLabsResponse.Alignment.CharacterEndTimesSeconds;
+
+                var wordStartTimes = new List<double>();
+                var wordEndTimes = new List<double>();
+
+                double? currentWordStart = null;
+                double currentWordEnd = 0;
+
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    if (chars[i] == " " || chars[i] == "\n")
+                    {
+                        if (currentWordStart.HasValue)
+                        {
+                            wordStartTimes.Add(currentWordStart.Value);
+                            wordEndTimes.Add(currentWordEnd);
+                            currentWordStart = null;
+                        }
+                    }
+                    else
+                    {
+                        if (!currentWordStart.HasValue)
+                            currentWordStart = startTimes[i];
+                        currentWordEnd = endTimes[i];
+                    }
+                }
+                // Flush last word
+                if (currentWordStart.HasValue)
+                {
+                    wordStartTimes.Add(currentWordStart.Value);
+                    wordEndTimes.Add(currentWordEnd);
+                }
+
+                return Ok(new SynthesizeResponse
+                {
+                    AudioContent = elevenLabsResponse.AudioBase64,
+                    WordStartTimes = wordStartTimes.ToArray(),
+                    WordEndTimes = wordEndTimes.ToArray()
+                });
             }
             catch (Exception ex)
             {
@@ -1845,79 +1911,46 @@ public class TranscriptWrapper
 }
 
 
+public class ElevenLabsSynthesizeRequest
+{
+    [JsonPropertyName("text")]
+    public string Text { get; set; }
+
+    [JsonPropertyName("voiceId")]
+    public string? VoiceId { get; set; }
+}
+
 public class SynthesizeResponse
 {
     [JsonPropertyName("audioContent")]
     public string AudioContent { get; set; }
 
-    [JsonPropertyName("timepoints")]
-    public TimePoint[] Timepoints { get; set; }
+    [JsonPropertyName("wordStartTimes")]
+    public double[] WordStartTimes { get; set; }
 
-    [JsonPropertyName("audioConfig")]
-    public AudioConfigData AudioConfig { get; set; }
+    [JsonPropertyName("wordEndTimes")]
+    public double[] WordEndTimes { get; set; }
 }
 
-public class TimePoint
+public class ElevenLabsResponse
 {
-    [JsonPropertyName("markName")]
-    public string MarkName { get; set; }
+    [JsonPropertyName("audio_base64")]
+    public string AudioBase64 { get; set; }
 
-    [JsonPropertyName("timeSeconds")]
-    public double TimeSeconds { get; set; }
+    [JsonPropertyName("alignment")]
+    public ElevenLabsAlignment Alignment { get; set; }
 }
 
-
-public class SynthesizeRequest
+public class ElevenLabsAlignment
 {
-    [JsonPropertyName("input")]
-    public InputData Input { get; set; }
+    [JsonPropertyName("characters")]
+    public List<string> Characters { get; set; }
 
-    [JsonPropertyName("voice")]
-    public VoiceData Voice { get; set; }
+    [JsonPropertyName("character_start_times_seconds")]
+    public List<double> CharacterStartTimesSeconds { get; set; }
 
-    [JsonPropertyName("audioConfig")]
-    public AudioConfigData AudioConfig { get; set; }
-
-    [JsonPropertyName("enableTimePointing")]
-    public List<int> EnableTimePointing { get; set; }
-
-     
-}
-
-public class InputData
-{
-    [JsonPropertyName("ssml")]
-    public string Ssml { get; set; }
-}
-
-public class VoiceData
-{
-    [JsonPropertyName("languageCode")]
-    public string LanguageCode { get; set; }
-
-    [JsonPropertyName("name")]
-    public string Name { get; set; }
-}
-
-public class AudioConfigData
-{
-    [JsonPropertyName("audioEncoding")]
-    public string AudioEncoding { get; set; }
-
-    [JsonPropertyName("speakingRate")]
-    public double SpeakingRate { get; set; }
-
-    [JsonPropertyName("pitch")]
-    public double Pitch { get; set; }
-
-    [JsonPropertyName("volumeGainDb")]
-    public double VolumeGainDb { get; set; }
-
-    [JsonPropertyName("sampleRateHertz")]
-    public int SampleRateHertz { get; set; }
-
-    [JsonPropertyName("effectsProfileId")]
-    public List<string> EffectsProfileId { get; set; } = new List<string>(); //
+    [JsonPropertyName("character_end_times_seconds")]
+    public List<double> CharacterEndTimesSeconds { get; set; }
 }
 
 public class ImageList

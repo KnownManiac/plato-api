@@ -4,6 +4,7 @@
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/msvcp140.dll
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/vcruntime140.dll
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/vcruntime140_1.dll
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/publish/web.config
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/web.config
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/web.config
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/web.config
@@ -36,6 +37,10 @@
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/appsettings.json
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/plato18api.deps.json
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/plato18api.runtimeconfig.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/publish/appsettings.Development.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/publish/appsettings.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/publish/plato18api.deps.json
+/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/publish/publish/publish/publish/publish/publish/publish/plato18api.runtimeconfig.json
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/plato18api.dll
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/plato18api.deps.json
 /Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/publish/plato18api.runtimeconfig.json
