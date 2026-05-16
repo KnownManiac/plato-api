@@ -68,6 +68,7 @@ var googleVideoKey = builder.Configuration["GoogleVideoKey"];
 var dallEKey = builder.Configuration["DallEKey"];
 var falAiKey = builder.Configuration["FalAiKey"];
 var elevenLabsKey = builder.Configuration["ElevenLabsKey"];
+var supermemoryApiKey = builder.Configuration["SupermemoryApiKey"] ?? "";
 
 // Register Clients as Singletons
 builder.Services.AddSingleton(new BlobServiceClient(blobConnectionString));
@@ -75,7 +76,7 @@ builder.Services.AddSingleton(new CosmosClient(cosmosConnectionString));
 builder.Services.AddSingleton(new OpenAIClient(new Uri(openAiUrl), new AzureKeyCredential(azureOpenAiKey)));
 
 // Register TtsConfig as a Singleton
-builder.Services.AddSingleton(new SecretsConfig(ttsKey, openAiKey, azureOpenAiKey, googleSearchKey, googleVideoKey, dallEKey, falAiKey, elevenLabsKey));
+builder.Services.AddSingleton(new SecretsConfig(ttsKey, openAiKey, azureOpenAiKey, googleSearchKey, googleVideoKey, dallEKey, falAiKey, elevenLabsKey, supermemoryApiKey));
 
 // builder.WebHost.ConfigureKestrel(serverOptions =>
 // {
@@ -106,14 +107,12 @@ var app = builder.Build();
 //add https for deployment
 app.Urls.Add("https://0.0.0.0:5001"); // Listen on all interfaces on port 5000
 
+app.UseCors("AllowSpecificOrigins");
 app.UseAuthentication();
 app.UseAuthorization();
 // Configure the HTTP request pipeline.
 app.UseSwagger();
 app.UseSwaggerUI();
-app.UseCors();
-
-app.UseCors("AllowSpecificOrigins");
 app.Use(async (context, next) =>
 {
     context.Response.Headers.Add("Cross-Origin-Opener-Policy", "unsafe-none");

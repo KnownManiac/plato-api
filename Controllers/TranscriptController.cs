@@ -52,6 +52,9 @@ public class TranscriptController : ControllerBase
     private readonly int TopK = 6;
     private readonly string _embDeploy = "text-embedding-ada-002";
     private readonly QdrantClient _qdrant;
+    private readonly Microsoft.Azure.Cosmos.Container _usersContainer;
+    private readonly Microsoft.Azure.Cosmos.Container _requestsContainer;
+    private readonly string _supermemoryApiKey;
 
     private readonly List<string> _whitelistedEmails = new()
     {
@@ -68,10 +71,13 @@ public class TranscriptController : ControllerBase
         _containerName = "manim";
         _cosmosClient = cosmosClient;
         _container = _cosmosClient.GetContainer("plato", "history");
+        _usersContainer = _cosmosClient.GetContainer("plato", "users");
+        _requestsContainer = _cosmosClient.GetContainer("plato", "requests");
         var keyVaultUrl = "https://kv-plato-ai.vault.azure.net/";
         _kvClient = new SecretClient(new Uri(keyVaultUrl), new DefaultAzureCredential());
         _openAiClient = openAIClient;
         _secretsConfig = secretsConfig;
+        _supermemoryApiKey = secretsConfig.SupermemoryApiKey;
         _qdrantKey = "";
         _qdrantEndpoint = "feda3c63-0619-4c18-8400-36a18ad1a127.europe-west3-0.gcp.cloud.qdrant.io";
         var restUri = new UriBuilder(_qdrantEndpoint) { Port = 6334 }.Uri.ToString();
@@ -230,45 +236,131 @@ public class TranscriptController : ControllerBase
         return;
     }
 
+    private static string ToContainerTag(string userId)
+    {
+        return Regex.Replace(userId, "[^a-zA-Z0-9_:\\-]", "_");
+    }
+
+    private async Task SaveToSupermemory(string userId, string content, string topic)
+    {
+        if (string.IsNullOrEmpty(_supermemoryApiKey))
+        {
+            Console.WriteLine("[Supermemory] SKIP save — API key not set");
+            return;
+        }
+        using HttpClient http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Authorization", $"Bearer {_supermemoryApiKey}");
+        var body = new
+        {
+            containerTag = ToContainerTag(userId),
+            memories = new[]
+            {
+                new
+                {
+                    content = content,
+                    metadata = new { topic = topic, date = DateTime.UtcNow.ToString("yyyy-MM-dd") }
+                }
+            }
+        };
+        string json = JsonSerializer.Serialize(body);
+        Console.WriteLine($"[Supermemory] Saving memory for userId={userId}, containerTag={ToContainerTag(userId)}, topic={topic}");
+        Console.WriteLine("[Supermemory] Memory content:\n" + content);
+        var response = await http.PostAsync("https://api.supermemory.ai/v4/memories",
+            new StringContent(json, Encoding.UTF8, "application/json"));
+        string responseBody = await response.Content.ReadAsStringAsync();
+        if (response.IsSuccessStatusCode)
+            Console.WriteLine($"[Supermemory] Save SUCCESS ({(int)response.StatusCode}): {responseBody}");
+        else
+            Console.WriteLine($"[Supermemory] Save FAILED ({(int)response.StatusCode}): {responseBody}");
+    }
+
+    private async Task<string> SearchSupermemory(string userId, string query)
+    {
+        if (string.IsNullOrEmpty(_supermemoryApiKey))
+        {
+            Console.WriteLine("[Supermemory] SKIP search — API key not set");
+            return "";
+        }
+        using HttpClient http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Authorization", $"Bearer {_supermemoryApiKey}");
+        var body = new { q = query, containerTag = ToContainerTag(userId), threshold = 0.5, searchMode = "hybrid", limit = 10 };
+        string json = JsonSerializer.Serialize(body);
+        Console.WriteLine($"[Supermemory] Searching for userId={userId}, containerTag={ToContainerTag(userId)}, query={query}");
+        var response = await http.PostAsync("https://api.supermemory.ai/v4/search",
+            new StringContent(json, Encoding.UTF8, "application/json"));
+        string text = await response.Content.ReadAsStringAsync();
+        if (!response.IsSuccessStatusCode)
+        {
+            Console.WriteLine($"[Supermemory] Search FAILED ({(int)response.StatusCode}): {text}");
+            return "";
+        }
+        Console.WriteLine($"[Supermemory] Search SUCCESS ({(int)response.StatusCode}): {text}");
+        using var doc = JsonDocument.Parse(text);
+        var sb = new System.Text.StringBuilder();
+        if (doc.RootElement.TryGetProperty("results", out var results))
+        {
+            int count = 0;
+            foreach (var item in results.EnumerateArray())
+            {
+                if (count >= 5) break;
+                if (item.TryGetProperty("memory", out var mem))
+                    sb.AppendLine($"- {mem.GetString()}");
+                count++;
+            }
+        }
+        string context = sb.ToString();
+        Console.WriteLine("[Supermemory] Extracted learner context:\n" + (string.IsNullOrEmpty(context) ? "(none)" : context));
+        return context;
+    }
+
     //modern looking dark coloured simple background image for a virtual classroom to give it a vibe like that of a planetoreum on the topic - Pythagoras theorem
     [HttpGet("GetTranscript")]
-    public async Task<string> CallOpenApi([FromQuery] string query)
+    public async Task<string> CallOpenApi([FromQuery] string query, [FromQuery] string userId = "")
     {
         isUserAnAllowedTester();
 
         var chatCompletionsOptions = new ChatCompletionsOptions
         {
             Temperature = 0.001f,
-            MaxTokens = 2000
+            MaxTokens = 4000
         };
-        var topic = query;
-        //var context = await getContextFromVectorDB(query);
-        
-        //GROUNING CONTEXT
-        // Ground the content as much as possible to the textbook content provided
-        // textbook content: {context}
 
+        string priorContext = "";
+        if (!string.IsNullOrEmpty(userId))
+            priorContext = await SearchSupermemory(userId, query);
 
-        // Add messages to the ChatCompletionsOptions
-        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic."));
+        string systemPrompt = "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic.";
+        if (!string.IsNullOrEmpty(priorContext))
+        {
+            systemPrompt += "\n\n[Prior learning context for this student — use this to personalise the lesson] These are the topics, subtopics, questions already covered by you for the same student. \n"
+                + priorContext
+                + "\nIf the student has clearly covered related content before, open the lesson by briefly acknowledging what they already know (don't say last lesson because this context can be from any previous bunch of lessons any time ago), build the new lesson's content on top of what the student already has covered since you are the teacher, and connect it to this new topic. Otherwise start normally. Do not force a connection if the prior context is unrelated. If the previous topics are connected to the current one, then not just at the start, but you can make more references to older lessons at any point in the lesson.";
+        }
+
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, systemPrompt));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
-        give me a lesson transcript for the topic {topic} including google images, generated images, YouTube videos, generated manim based animations, quiz questions, interactive questions, and recommendations strictly similar to the below json template.If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. Similary, if manim animation is needed, please only give a super detailed prompt to send back to you. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. Keep animations as close to the end as possible since they take a while to generate in the background. And 2 animations are enough in a lesson. For genimage, make sure to have atleast 2-3 lines of text field to speak (natural like a teacher would use it to explain the concept. DO NOT say things like 'here is a generated image' which sounds very AI) and a detailed prompt for image generation in url field. Keep the generated image kids friendly like it's from a science book.
-        For avatar modules, the text field must be at least 2-3 full sentences that clearly and elaborately explain the concept shown in the slide — think of it as a teacher narrating the slide content out loud, not just labeling it. The text should connect the bullet points or formula on screen into a flowing explanation. For image modules, the text field must also be at least 2-3 sentences describing what the image shows and why it matters to the topic — never just one line like 'here is an image of X'.
-        interactive questions should be atleast 4-5 in number. They are meant to make the lesson more interactive. They should be checking what the student already knows. Make sure the interactive questions are dispersed evenly across the lesson and not concentrated in one part of the lesson. For avatar modules, url must have at least 2 items separated by |; optionally start with title: for a bold heading (e.g. title:Pythagoras Theorem); plain items are rendered as bullets; prefix any LaTeX expression with formula: to render it as a math formula (e.g. formula:a^2 + b^2 = c^2); you can freely mix bullets and formula: items in one slide (e.g. title:Quadratic Formula|Two solutions exist|formula:x = \frac{{-b \pm \sqrt{{b^2-4ac}}}}{{2a}}).
+        give me a lesson transcript for the topic {query} including google images, generated images, YouTube videos, quiz questions, interactive questions, and recommendations strictly similar to the below json template. If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. For genimage, make sure to have atleast 4-5 lines of text field to speak (natural like a teacher would use it to explain the concept). The text must NEVER reference the image directly — never say 'in this generated image', 'in this image', 'as you can see in this illustration', 'here is a generated image', 'this image shows', or any similar phrase. Instead, speak as if you are naturally explaining the concept to a student, as though the image is just there in the background. Start mid-thought, e.g. 'One of the most fascinating things about X is...' or 'Think about how Y works in real life...'. Provide a detailed image generation prompt in the url field. Keep the generated image kids friendly like it's from a science book. The generated image should not have any text on it strictly.
+        DEPTH REQUIREMENTS: Generate at least 20 slides total (not counting quiz or interactive question slides). Every concept must include: why it matters in the real world, a concrete example with numbers or names, and any common misconception students have. Where relevant, include historical context or who discovered it.
+        For avatar modules, the text field must be at least 5-6 full sentences of substantive explanation — think of it as a teacher narrating the slide content out loud with genuine depth, not just labeling it. The text must connect the bullet points or formula on screen into a flowing, insightful explanation. Never write filler phrases like 'as you can see' or 'this is important'. For image modules, the text field must also be at least 4-5 sentences describing what the image shows, what to notice in it, and why it matters to the topic.
+        For avatar modules, url must have at least 4 items separated by |; optionally start with title: for a bold heading (e.g. title:Pythagoras Theorem); plain items are rendered as bullets; prefix any LaTeX expression with formula: to render it as a math formula (e.g. formula:a^2 + b^2 = c^2); you can freely mix bullets and formula: items in one slide (e.g. title:Quadratic Formula|Two solutions exist|formula:x = \frac{{-b \pm \sqrt{{b^2-4ac}}}}{{2a}}).
+        ANIMATIONS: Only include manim animations (module: ""manim"") if the topic is a STEM subject (mathematics, physics, chemistry, biology, computer science, engineering). For all other topics such as history, geography, language, arts, or social studies, replace any animation slots with genimage or video slides instead. If STEM, 2 manim animations are enough and keep them as close to the end as possible since they take a while to generate. Provide a super detailed manim prompt in the url field.
+        interactive questions should be atleast 4-5 in number. They are meant to make the lesson more interactive. They should be checking what the student already knows. Make sure the interactive questions are dispersed evenly across the lesson and not concentrated in one part of the lesson. For interactivequestion modules: the text field is what the avatar speaks aloud (a natural sentence leading into the question, e.g. 'Let me check what you already know about this.'); the question field is the actual question shown on screen — it must be a plain question with NO prefix like 'Interactive question -' or 'Quick check:' or any label whatsoever, just the question itself. url field should contain the answer.
         Keep the lesson language natural and kid friendly and should seem like you are talking to the student.
+        STORYTELLING: The lesson must flow as one connected narrative, not a collection of random facts. Start with a hook — a surprising fact, a relatable question, or a real-world mystery that the topic will answer. Every slide must feel like the next chapter in that story. Use transitions between slides so each one naturally follows from the previous (e.g. 'Now that we know X, here's where it gets interesting...', 'But wait — this raises a question...'). Build curiosity before revealing answers. The summary at the end should close the story arc by tying back to the opening hook.
 
         output template:
         [
         {{ ""text"": ""Let's get started!"", ""module"": ""start"" }},
         {{ ""text"": ""Today, we are learning about the Pythagoras theorem."", ""module"": ""avatar"", ""url"": ""title:Pythagoras Theorem|Relates the three sides of a right triangle|One of the most famous theorems in mathematics"" }},
+        {{ ""text"": ""First, let's see what you have already learnt earlier"", ""module"": ""avatar"", ""url"": ""title:Revision of what you already know|Relates the three sides of a right triangle|One of the most famous theorems in mathematics"" }},
         {{ ""text"": ""Pythagoras theorem states the square of sides summed is square of hypotenuse"", ""module"": ""avatar"", ""url"": ""title:The Theorem|The relationship between the sides|formula:a^2 + b^2 = c^2"" }},
         {{ ""text"": ""Time for a quick test on Pythagoras theorem."", ""module"": ""quiz"", ""question"":""What is the sum of square of the other two sides?"",""answer"":""hypotenuse"",""options"":""sideA; sideB; hypotenuse; center"" }},
         {{ ""text"": ""Here is a visual proof of the Pythagoras theorem."", ""module"": ""image"", ""url"": ""Pythagoras Theorem Proof images"" }},
-        {{ ""text"": ""Do you know what the longer side of the triangle is called?"", ""module"": ""interactivequestion"", ""url"": ""hypotenuse"" }},
-        {{ ""text"": ""As you can see in this graphic, pythagoras theorem is significant. The three sides of the triangle are shown here"", ""module"": ""genimage"", ""url"": ""Pythagoras Theorem Proof images"" }},
+        {{ ""text"": ""Let me check what you already know about this."", ""module"": ""interactivequestion"", ""question"": ""What is the longer side of a right triangle called?"", ""url"": ""hypotenuse"" }},
+        {{ ""text"": ""One of the most remarkable things about the Pythagoras theorem is how it connects three simple numbers into a perfect relationship."", ""module"": ""genimage"", ""url"": ""Pythagoras Theorem right triangle with squares on each side, educational diagram, kids science book style"" }},
         {{ ""text"": ""Here is a visual proof of the Pythagoras theorem."", ""module"": ""manim"", ""url"": ""Proof video is to be created. One labeled triangle and 3 squares each aligned on one side of triangle"" }},
-        {{ ""text"": ""Do you know what the shorter side of the triangle is called?"", ""module"": ""interactivequestion"", ""url"": ""shorter side"" }},
+        {{ ""text"": ""Here is another one for you."", ""module"": ""interactivequestion"", ""question"": ""What are the two shorter sides of a right triangle called?"", ""url"": ""shorter sides"" }},
         {{ ""text"": ""Watch this video to see a practical application."", ""module"": ""video"", ""url"": ""Practical example of pythagoras theorem video"" }},
         {{ ""text"": ""Here is a visual usage of the Pythagoras theorem formula."", ""module"": ""manim"", ""url"": ""A video explaining the formula with example numbers"" }},
         {{ ""text"": ""To summarise, pythagoras theorem is crucial in its real world applications"", ""module"": ""avatar"", ""url"": ""title:Summary|Used in architecture, navigation and physics|Foundation of trigonometry"" }},
@@ -278,10 +370,7 @@ public class TranscriptController : ControllerBase
         ]
         "));
 
-        // Get chat completions
         var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions);
-
-        // Return the response
         var reply = response.Value.Choices.First().Message.Content;
         return reply;
     }
@@ -341,7 +430,7 @@ public class TranscriptController : ControllerBase
         {
             string imagePrompt = await CallOpenAPIForAnswerImagePrompt(correctAnswer, question, topic);
             string falApiKey = _secretsConfig.FalAiKey;
-            string falEndpoint = "https://fal.run/fal-ai/flux-2";
+            string falEndpoint = "https://fal.run/fal-ai/nano-banana-2";
 
             using var httpClient = new HttpClient();
             httpClient.DefaultRequestHeaders.Add("Authorization", $"Key {falApiKey}");
@@ -386,47 +475,34 @@ Return only the image prompt, no extra explanation."));
         return response.Value.Choices.First().Message.Content.Trim();
     }
 
-    [HttpGet("GetDoubtAnswerTranscript")]
-    public async Task<string> CallOpenApiForDoubt([FromQuery] string query, [FromQuery] string transcriptCovered, [FromQuery] string transcriptLeft)
+    [HttpPost("GetDoubtAnswerTranscript")]
+    public async Task<string> CallOpenApiForDoubt([FromQuery] string query, [FromBody] DoubtTranscriptRequest body)
     {
         isUserAnAllowedTester();
 
         var chatCompletionsOptions = new ChatCompletionsOptions
         {
             Temperature = 0.001f,
-            MaxTokens = 1000
+            MaxTokens = 2000
         };
-        var topic = query;
 
-        // Add messages to the ChatCompletionsOptions
-        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic. You have been teaching the student already and following is the lesson content you have covered so far: " + transcriptCovered + " and lesson content left is " + transcriptLeft));
+        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System,
+            "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic. You have been teaching the student already and following is the lesson content you have covered so far: "
+            + body.TranscriptCovered + " and lesson content left is " + body.TranscriptLeft));
         chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
-        The user has a doubt. Their query is {topic}. Give me an answer trascript for this query including only text strictly similar to the below json template. This doubt clearing transcript should only include avatar modules which correspond to text content. 
-        Apart from the text answer for the doubt, you also can modify the text fields of the lesson content left. 
-        Only the text part can be modified for each slide if that would make the lesson better. 
-        Give the output in the below format
-        {{""doubtAnswer"": [
-        {{ ""text"": ""Okay, let me clarify your query"", ""module"": ""avatar"" }},
-        {{ ""text"": ""How was the Pythagoras theorem lesson."", ""module"": ""avatar"" }},
-        {{ ""text"": ""Here is a proof of the Pythagoras theorem."", ""module"": ""avatar""}},
-        {{ ""text"": ""There are many practical applications."", ""module"": ""avatar""}},
-        {{ ""text"": ""Thanks foe your question"", ""module"": ""avatar"" }}
-        ],
-        ""modifiedRemainingTranscript"":
-        {{ ""text"": ""Continuing the lesson now"", ""module"": ""avatar"" }},
-        {{ ""text"": ""How was the Pythagoras theorem lesson."", ""module"": ""avatar"" }},
-        {{ ""text"": ""Here is a visual proof of the Pythagoras theorem."", ""module"": ""image"", ""url"": ""Pythagoras Theorem Proof images"" }},
-        {{ ""text"": ""Watch this video to see a practical application."", ""module"": ""video"", ""url"": ""Practical example of pythagoras theorem video"" }},
-        {{ ""text"": ""Thank you for watching."", ""module"": ""end"" }}
+        The student has a doubt. Their query is: {query}. Give me a clear, thorough text-only answer to this doubt. The answer should be 4-6 avatar slides that together form a complete explanation. Each slide's text must be 3-4 full sentences. Speak naturally like a teacher explaining to a student. Do not reference images or videos. Do not say things like 'great question'.
+        Each slide must have a url field with a title and 3-4 bullet points in this exact format: title:Slide Title|bullet point one|bullet point two|bullet point three. You may also use formula: prefix for any math expressions (e.g. formula:a^2 + b^2 = c^2). The url field is what gets displayed on the canvas so make the bullets genuinely informative, not just labels.
+        Return only a JSON array of avatar slides in the format below. No other keys, no wrapping object.
+        [
+        {{ ""text"": ""Okay, let me clarify that for you. ..."", ""module"": ""avatar"", ""url"": ""title:Slide Title|Key point one|Key point two|Key point three"" }},
+        {{ ""text"": ""Here is the key idea behind this. ..."", ""module"": ""avatar"", ""url"": ""title:Core Concept|Explanation bullet one|Explanation bullet two|formula:relevant formula if any"" }},
+        {{ ""text"": ""A good way to think about it is this. ..."", ""module"": ""avatar"", ""url"": ""title:Another Angle|Bullet one|Bullet two|Bullet three"" }},
+        {{ ""text"": ""To summarise the answer to your question: ..."", ""module"": ""avatar"", ""url"": ""title:Summary|Takeaway one|Takeaway two|Takeaway three"" }}
         ]
-        }}
         "));
 
-        // Get chat completions
         var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions);
-
-        // Return the response
         var reply = response.Value.Choices.First().Message.Content;
         return reply;
     }
@@ -515,7 +591,7 @@ Return only the image prompt, no extra explanation."));
 
 
         using HttpClient client = new();
-        string[] parts = options.Split(",");
+        string[] parts = options.Split(";");
         List<string> recommendationUrls = new();
 
         foreach (string part in parts)
@@ -545,7 +621,7 @@ Return only the image prompt, no extra explanation."));
                 recommendationUrls.Add(validUrl);
             }
         }
-        return string.Join(",", recommendationUrls);
+        return string.Join(";", recommendationUrls);
     }
     async Task<string> GetFirstValidImageUrl(List<string> urls)
     {
@@ -574,8 +650,8 @@ Return only the image prompt, no extra explanation."));
         return "";
     }
 
-    [HttpGet("GetImage")]
-    public async Task<ImageDescriptionResponse> CallGoogleImageSearch([FromQuery] string imageQuery, [FromQuery] string topic, [FromQuery] string currentCaption, [FromQuery] string transcriptCovered, [FromQuery] string urlsCovered)
+    [HttpPost("GetImage")]
+    public async Task<ImageDescriptionResponse> CallGoogleImageSearch([FromQuery] string imageQuery, [FromQuery] string topic, [FromQuery] string currentCaption, [FromBody] GetImageRequest body)
     {
         isUserAnAllowedTester();
         var searchId = "24800e614696a4595";
@@ -586,8 +662,8 @@ Return only the image prompt, no extra explanation."));
 
         using HttpClient client = new();
         var response = await client.GetFromJsonAsync<GoogleSearchResponse>(requestUrl);
-        Console.WriteLine("urls list => " + urlsCovered);
-        List<string> urlsList = Newtonsoft.Json.JsonConvert.DeserializeObject<List<string>>(urlsCovered ?? "[]");
+        Console.WriteLine("urls list => " + body.UrlsCovered);
+        List<string> urlsList = Newtonsoft.Json.JsonConvert.DeserializeObject<List<string>>(body.UrlsCovered ?? "[]");
         Console.WriteLine(urlsList);
 
         var count = 0;
@@ -617,7 +693,7 @@ Return only the image prompt, no extra explanation."));
             //var validUrls = urls;
             
             //return new ImageDescriptionResponse { Url = validUrls.FirstOrDefault() ?? "error", NewCaption = currentCaption };
-            var imageUrlAndCaption = await GenerateImageDescription(imageQuery, topic, validUrls, transcriptCovered);
+            var imageUrlAndCaption = await GenerateImageDescription(imageQuery, topic, validUrls, body.TranscriptCovered);
             Console.WriteLine(validUrls.ToString());
             Console.WriteLine(imageUrlAndCaption.ToString());
 
@@ -686,8 +762,8 @@ Return only the image prompt, no extra explanation."));
         return "";
     }
 
-    [HttpGet("GetShortVideos")]
-    public async Task<ShortVideoResponse> CallYoutubeSearchForVideo([FromQuery] string videoQuery, [FromQuery] string lessonText, [FromQuery] string currentCaption, [FromQuery] string urlsCovered)
+    [HttpPost("GetShortVideos")]
+    public async Task<ShortVideoResponse> CallYoutubeSearchForVideo([FromQuery] string videoQuery, [FromQuery] string lessonText, [FromQuery] string currentCaption, [FromBody] GetShortVideosRequest body)
     {
         isUserAnAllowedTester();
         string apiKey = _secretsConfig.GoogleVideoSearchKey;
@@ -696,7 +772,7 @@ Return only the image prompt, no extra explanation."));
         string searchUrl = $"https://www.googleapis.com/youtube/v3/search" +
                            $"?part=snippet&type=video&q={Uri.EscapeDataString(searchQuery)}" +
                            $"&videoDuration=short&maxResults=10&key={apiKey}";
-        List<string> urlsList = Newtonsoft.Json.JsonConvert.DeserializeObject<List<string>>(urlsCovered ?? "[]");
+        List<string> urlsList = Newtonsoft.Json.JsonConvert.DeserializeObject<List<string>>(body.UrlsCovered ?? "[]");
         Console.WriteLine(urlsList);
 
         try
@@ -899,7 +975,7 @@ Return only the image prompt, no extra explanation."));
     {
         isUserAnAllowedTester();
         string falApiKey = _secretsConfig.FalAiKey;
-        string falEndpoint = "https://fal.run/fal-ai/flux-2";
+        string falEndpoint = "https://fal.run/fal-ai/nano-banana-2";
 
         while (true)
         {
@@ -1135,7 +1211,9 @@ Return only the image prompt, no extra explanation."));
         }
 
         string apiKey = _secretsConfig.ElevenLabsApiKey;
-        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
+        //string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
+        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "mcXfdl3fJTBW24JkkLwE" : request.VoiceId;        
+        
         string elevenLabsUrl = $"https://api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps";
 
         Console.WriteLine(elevenLabsUrl);
@@ -1146,7 +1224,8 @@ Return only the image prompt, no extra explanation."));
             voice_settings = new
             {
                 stability = 0.5,
-                similarity_boost = 0.75
+                similarity_boost = 0.75,
+                speed = 0.75
             }
         };
 
@@ -1255,6 +1334,142 @@ Return only the image prompt, no extra explanation."));
             Console.WriteLine(ex.Message);
             Console.WriteLine(ex.StatusCode);
             return false;
+        }
+    }
+
+    [HttpPost("SaveUserProfile")]
+    public async Task<bool> SaveUserProfile([FromBody] UserProfileRequest request)
+    {
+        isUserAnAllowedTester();
+        var item = new
+        {
+            id = Guid.NewGuid().ToString(),
+            userId = request.UserId,
+            email = request.Email,
+            nickname = request.Nickname,
+            age = request.Age,
+            grade = request.Grade,
+            country = request.Country,
+            creditsLeft = 5,
+            createdAt = DateTime.UtcNow.ToString("o")
+        };
+        await _usersContainer.CreateItemAsync(item, new PartitionKey(request.UserId));
+        return true;
+    }
+
+    [HttpGet("GetUserProfile")]
+    public async Task<IActionResult> GetUserProfile([FromQuery] string userId)
+    {
+        try
+        {
+            var query = new QueryDefinition("SELECT * FROM c WHERE c.userId = @userId")
+                .WithParameter("@userId", userId);
+            var iterator = _usersContainer.GetItemQueryIterator<UserProfile>(query);
+            var profile = (await iterator.ReadNextAsync()).FirstOrDefault();
+            if (profile == null) return NotFound();
+            return Ok(profile);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "GetUserProfile failed for userId={UserId}", userId);
+            return StatusCode(500, ex.Message);
+        }
+    }
+
+    [HttpPost("DeductCredit")]
+    public async Task<IActionResult> DeductCredit([FromQuery] string userId)
+    {
+        isUserAnAllowedTester();
+        try
+        {
+            var query = new QueryDefinition("SELECT * FROM c WHERE c.userId = @userId")
+                .WithParameter("@userId", userId);
+            var iterator = _usersContainer.GetItemQueryIterator<UserProfile>(query);
+            var profile = (await iterator.ReadNextAsync()).FirstOrDefault();
+            if (profile == null) return NotFound();
+            if (profile.CreditsLeft <= 0) return BadRequest("No credits left");
+            var patch = new[] { PatchOperation.Increment("/creditsLeft", -1L) };
+            await _usersContainer.PatchItemAsync<object>(profile.Id, new PartitionKey(userId), patch);
+            return Ok(profile.CreditsLeft - 1);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, ex.Message);
+        }
+    }
+
+    [HttpPost("RequestMoreCredits")]
+    public async Task<bool> RequestMoreCredits([FromBody] CreditRequestBody request)
+    {
+        isUserAnAllowedTester();
+        var item = new
+        {
+            id = Guid.NewGuid().ToString(),
+            userId = request.UserId,
+            email = request.Email,
+            type = "creditRequest",
+            status = "pending",
+            requestedAt = DateTime.UtcNow.ToString("o")
+        };
+        await _requestsContainer.CreateItemAsync(item, new PartitionKey(request.UserId));
+        return true;
+    }
+
+    [HttpPost("SaveLessonMemory")]
+    public async Task<IActionResult> SaveLessonMemory([FromBody] SaveLessonMemoryRequest request)
+    {
+        try
+        {
+            var chatCompletionsOptions = new ChatCompletionsOptions { Temperature = 0f, MaxTokens = 800 };
+            chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System,
+                "You are a helpful assistant that extracts educational metadata from lesson transcripts."));
+            chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
+            $@"Given this educational lesson transcript JSON, extract:
+1) A list of subtopics covered (max 8, concise labels)
+2) Any quiz questions present
+3) A single subject string: if this topic belongs to the Indian CBSE school syllabus, return the class, subject, and chapter (e.g. ""Class 9 Science – Chapter 9: Force and Laws of Motion""). If not, return a simple broad subject area (e.g. ""Winter Activities"", ""Classical Music"", ""Cooking"").
+4) A list of ~10 related topics and keywords a student might use when searching for connected content (e.g. for Newton's laws: gravity, force, acceleration, momentum, inertia)
+Return only valid JSON in this exact format: {{""subtopics"":[],""quizQuestions"":[],""subject"":"""",""relatedTopics"":[]}}
+
+Transcript:
+{request.TranscriptJson}"));
+
+            string raw = (await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions))
+                .Value.Choices.First().Message.Content ?? "{}";
+            raw = Regex.Replace(raw, @"^```json\s*|\s*```$", "").Trim();
+
+            string subtopics = "", quizQuestions = "", subject = "", relatedTopics = "";
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.TryGetProperty("subtopics", out var st))
+                    subtopics = string.Join(", ", st.EnumerateArray().Select(x => x.GetString()));
+                if (doc.RootElement.TryGetProperty("quizQuestions", out var qq))
+                    quizQuestions = string.Join("; ", qq.EnumerateArray().Select(x => x.GetString()));
+                if (doc.RootElement.TryGetProperty("subject", out var subj))
+                    subject = subj.GetString() ?? "";
+                if (doc.RootElement.TryGetProperty("relatedTopics", out var rt))
+                    relatedTopics = string.Join(", ", rt.EnumerateArray().Select(x => x.GetString()));
+            }
+            catch { }
+
+            string doubts = (request.Doubts != null && request.Doubts.Count > 0)
+                ? string.Join("; ", request.Doubts) : "none";
+
+            string memory = $"Lesson on: {request.Topic} | Date: {DateTime.UtcNow:yyyy-MM-dd}\n"
+                + $"Subject: {subject}\n"
+                + $"Related topics: {relatedTopics}\n"
+                + $"Subtopics covered: {subtopics}\n"
+                + $"Quiz questions in lesson: {(string.IsNullOrEmpty(quizQuestions) ? "none" : quizQuestions)}\n"
+                + $"Doubts raised by student: {doubts}";
+
+            await SaveToSupermemory(request.UserId, memory, request.Topic);
+            return Ok();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "SaveLessonMemory failed for userId={UserId}", request.UserId);
+            return StatusCode(500, ex.Message);
         }
     }
 
@@ -1996,5 +2211,59 @@ public class InlineData
 {
     public string? mimeType { get; set; }
     public string? data { get; set; }
+}
+
+public class UserProfile
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("userId")] public string UserId { get; set; } = "";
+    [JsonPropertyName("email")] public string Email { get; set; } = "";
+    [JsonPropertyName("nickname")] public string Nickname { get; set; } = "";
+    [JsonPropertyName("age")] public string Age { get; set; } = "";
+    [JsonPropertyName("grade")] public string Grade { get; set; } = "";
+    [JsonPropertyName("country")] public string Country { get; set; } = "";
+    [JsonPropertyName("creditsLeft")] public int CreditsLeft { get; set; }
+    [JsonPropertyName("createdAt")] public string CreatedAt { get; set; } = "";
+}
+
+public class UserProfileRequest
+{
+    public string UserId { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Nickname { get; set; } = "";
+    public string Age { get; set; } = "";
+    public string Grade { get; set; } = "";
+    public string Country { get; set; } = "";
+}
+
+public class CreditRequestBody
+{
+    public string UserId { get; set; } = "";
+    public string Email { get; set; } = "";
+}
+
+public class SaveLessonMemoryRequest
+{
+    public string UserId { get; set; } = "";
+    public string Topic { get; set; } = "";
+    public string TranscriptJson { get; set; } = "";
+    public List<string> Doubts { get; set; } = new List<string>();
+}
+
+public class DoubtTranscriptRequest
+{
+    public string TranscriptCovered { get; set; } = "";
+    public string TranscriptLeft { get; set; } = "";
+}
+
+public class GetImageRequest
+{
+    public string TranscriptCovered { get; set; } = "";
+    public string UrlsCovered { get; set; } = "[]";
+}
+
+public class GetShortVideosRequest
+{
+    public string UrlsCovered { get; set; } = "[]";
 }
 

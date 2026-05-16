@@ -10,8 +10,9 @@ namespace Plato18Api.Configs
         public string DallEKey { get; }
         public string FalAiKey { get; }
         public string ElevenLabsApiKey { get; }
+        public string SupermemoryApiKey { get; }
 
-        public SecretsConfig(string ttsApiKey, string openAiApiKey, string azureOpenAiKey, string googleSearchKey, string googleVideoKey, string dallEKey, string falAiKey, string elevenLabsApiKey)
+        public SecretsConfig(string ttsApiKey, string openAiApiKey, string azureOpenAiKey, string googleSearchKey, string googleVideoKey, string dallEKey, string falAiKey, string elevenLabsApiKey, string supermemoryApiKey)
         {
             TtsApiKey = ttsApiKey;
             OpenAIKey = openAiApiKey;
@@ -21,6 +22,7 @@ namespace Plato18Api.Configs
             AzureOpenAIKey = azureOpenAiKey;
             FalAiKey = falAiKey;
             ElevenLabsApiKey = elevenLabsApiKey;
+            SupermemoryApiKey = supermemoryApiKey;
         }
     }
 }

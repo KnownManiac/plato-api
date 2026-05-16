@@ -6028,11 +6028,11 @@
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj",
+      "projectUniqueName": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api-backup/plato-api/plato18api.csproj",
       "projectName": "plato18api",
-      "projectPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/plato18api.csproj",
+      "projectPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api-backup/plato-api/plato18api.csproj",
       "packagesPath": "/Users/girinathravichandran/.nuget/packages/",
-      "outputPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api/obj/",
+      "outputPath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api-backup/plato-api/obj/",
       "projectStyle": "PackageReference",
       "configFilePaths": [
         "/Users/girinathravichandran/.nuget/NuGet/NuGet.Config"
