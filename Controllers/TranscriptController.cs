@@ -319,15 +319,164 @@ public class TranscriptController : ControllerBase
     {
         isUserAnAllowedTester();
 
-        var chatCompletionsOptions = new ChatCompletionsOptions
-        {
-            Temperature = 0.001f,
-            MaxTokens = 4000
-        };
-
         string priorContext = "";
         if (!string.IsNullOrEmpty(userId))
             priorContext = await SearchSupermemory(userId, query);
+
+        var (isMath, gradeBand) = await ClassifyIntentAsync(query);
+
+        if (isMath)
+            return await GetMathTranscriptAsync(query, gradeBand, priorContext);
+        else
+            return await GetGeneralTranscriptAsync(query, priorContext);
+    }
+
+    private async Task<(bool isMath, string gradeBand)> ClassifyIntentAsync(string query)
+    {
+        var opts = new ChatCompletionsOptions { Temperature = 0f, MaxTokens = 40 };
+        opts.Messages.Add(new ChatMessage(ChatRole.System,
+            "You classify student lesson queries. Respond with JSON only, no markdown fences: {\"isMath\": true/false, \"gradeBand\": \"1-2\" or \"3-5\" or \"6-8\" or \"9-10\" or \"\"}. isMath is true only if the query is a school mathematics topic (arithmetic, number, algebra, geometry, fractions, statistics, trigonometry, mensuration, etc). gradeBand is the most likely class/grade range based on difficulty, or empty string if not math."));
+        opts.Messages.Add(new ChatMessage(ChatRole.User, query));
+        try
+        {
+            var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", opts);
+            var reply = Regex.Replace(response.Value.Choices.First().Message.Content.Trim(), @"^```[a-z]*\s*|\s*```$", "");
+            var json = JsonNode.Parse(reply);
+            bool isMath = json?["isMath"]?.GetValue<bool>() ?? false;
+            string gradeBand = json?["gradeBand"]?.GetValue<string>() ?? "";
+            return (isMath, gradeBand);
+        }
+        catch
+        {
+            return (false, "");
+        }
+    }
+
+    private async Task<string> GetMathTranscriptAsync(string query, string gradeBand, string priorContext)
+    {
+        string availableSketches = gradeBand switch
+        {
+            "1-2"  => "countingObjects, tenFrame, numberLine, shapeSet",
+            "3-5"  => "numberLine, fractionBar, arrayGrid, placeValueBlocks, barChart, shapeSet, polygonDiagram, triangle, circleSketch",
+            "6-8"  => "numberLine, balanceScale, ratioBar, doubleNumberLine, angleDiagram, coordinatePlane, rightTriangle, triangle, polygonDiagram, circleSketch",
+            "9-10" => "rightTriangle, triangle, coordinatePlane, balanceScale, angleDiagram, polygonDiagram, circleSketch",
+            _      => "numberLine, balanceScale, rightTriangle, triangle, fractionBar, arrayGrid, coordinatePlane, angleDiagram, polygonDiagram, circleSketch"
+        };
+
+        var opts = new ChatCompletionsOptions { Temperature = 0.001f, MaxTokens = 5000 };
+
+        string systemPrompt = "You are a specialist mathematics teacher for Classes 1-10. You teach exclusively through structured diagrams, step-by-step reasoning, and interactive checkpoints. You produce JSON lesson transcripts only. You never explain passively — every lesson builds a worked example with the student, one reasoning step at a time, using visual diagrams.";
+        if (!string.IsNullOrEmpty(priorContext))
+        {
+            systemPrompt += "\n\n[Prior learning context for this student]\n" + priorContext
+                + "\nBuild on what the student already knows. Briefly acknowledge prior knowledge at the start if relevant. Do not force a connection if unrelated.";
+        }
+        opts.Messages.Add(new ChatMessage(ChatRole.System, systemPrompt));
+
+        string userMessage =
+            "Generate a math lesson transcript for the topic: " + query + "\n"
+            + "Grade band: " + (string.IsNullOrEmpty(gradeBand) ? "determine from topic" : gradeBand) + "\n\n"
+            + "=== AVAILABLE SKETCH TYPES ===\n"
+            + "Only use these sketchType values: " + availableSketches + "\n"
+            + "Never use any other sketchType. Never generate React or SVG code inside any block.\n\n"
+            + "=== DATA SCHEMAS (fill the relevant fields for each sketchType) ===\n"
+            + "countingObjects  : { objects: N, groups: [{count, color?, label?}]?, highlightObjectIds: [1-based-indices]? }\n"
+            + "tenFrame         : { totalCells: 10, filledCells: N, highlightCells: [1-based-indices]?, label: \"...\"? }\n"
+            + "numberLine       : { min: N, max: N, tickStep: N, points: [{value, label}]?, arrows: [{from, to, label}]? }\n"
+            + "fractionBar      : { numerator: N, denominator: N, label: \"...\"?, compareBar: {numerator, denominator, label}? }\n"
+            + "arrayGrid        : { rows: N, columns: N, rowLabel: \"...\"?, columnLabel: \"...\"?, cellLabelMode: \"none\" }\n"
+            + "placeValueBlocks : { hundreds: N?, tens: N?, ones: N?, label: \"...\"? }\n"
+            + "balanceScale     : { left: [{label, type: \"variable\"|\"number\"}], right: [{label, type}] }\n"
+            + "ratioBar         : { leftLabel: \"...\", rightLabel: \"...\", leftValue: N, rightValue: N, unit: \"...\"? }\n"
+            + "doubleNumberLine : { topLabel: \"...\", bottomLabel: \"...\", topTicks: [N,...], bottomTicks: [N,...], highlightPair: [topIdx,bottomIdx]? }\n"
+            + "angleDiagram     : { vertex: \"O\", rays: [{id, angle: degrees_from_right, label}], angles: [{id, from, to, label}] }\n"
+            + "coordinatePlane  : { xRange: [min,max], yRange: [min,max], points: [{x,y,label}]?, line: {equation,throughPoints:[[x1,y1],[x2,y2]]}?, circle: {cx,cy,r,color?}? }\n"
+            + "  coordinatePlane throughPoints MUST use array format [[x1,y1],[x2,y2]], NOT object format.\n"
+            + "  To show a circle on a coordinate plane (e.g. centre O, edge point A), use the circle field: circle:{cx:5,cy:5,r:3}.\n"
+            + "  revealOrder for coordinatePlane: [\"axes\",\"points\",\"line\",\"circle\"] — circle always comes after points.\n"
+            + "rightTriangle    : { points: {A:[x,y],B:[x,y],C:[x,y]}, labels: {AB,AC,BC,angleA?}, showRightAngle: true }\n"
+            + "triangle         : { points: {A:[x,y],B:[x,y],C:[x,y]}, labels: {AB?,BC?,CA?}, angles: {A?,B?,C?}, rightAngleAt: \"A\"|\"B\"|\"C\"|null, showArcAt: [\"A\",\"B\",\"C\"], triangleType: \"equilateral\"|\"isosceles\"|\"scalene\"|null, hideSides: bool?, constructions: [{type:\"altitude\"|\"median\", from:\"A\"|\"B\"|\"C\", label?:\"h\", color?:\"#hex\"}]? }\n"
+            + "polygonDiagram   : { shape: \"square\"|\"rectangle\"|\"triangle\"|\"pentagon\"|\"hexagon\"|\"rhombus\"|\"parallelogram\"|\"trapezoid\"|\"octagon\", width: N?, height: N?, labels: [sideLabel,...], angleLabels: [angleLabel,...], showArea: bool, fillColor: \"#hex\", perimeter: \"...\"? }\n"
+            + "shapeSet         : { shapes: [\"circle\",\"square\",\"triangle\",...], labels: [\"...\",...], highlightShape: \"shapeName\"? }\n"
+            + "barChart         : { categories: [\"...\"], values: [N,...], yMax: N?, label: \"...\"? }\n"
+            + "circleSketch     : ALL fields are opt-in — omit any field and it will not render.\n"
+            + "  { radius: N, fillColor: \"#hex\"?, strokeColor: \"#hex\"?,\n"
+            + "    showCenter: bool?,  centerLabel: \"O\"?,\n"
+            + "    radii: [{angle: degrees, label: \"r\"?}]?,\n"
+            + "    showDiameter: bool?, diameterLabel: \"d\"?,\n"
+            + "    sector: { startAngle: degrees, endAngle: degrees, fillColor: \"#hex\"?, showAngleArc: bool?, angleLabel: \"60 degrees\"? }?,\n"
+            + "    arc: { startAngle: degrees, endAngle: degrees, color: \"#hex\"?, label: \"arc\"? }?,\n"
+            + "    label: \"...\"? }\n"
+            + "  All angles are degrees measured counter-clockwise from right (3 o'clock). 0=right, 90=top, 180=left, 270=bottom.\n"
+            + "  revealOrder keys: \"circle\", \"radii\", \"sector\", \"arc\", \"label\".\n"
+            + "  Examples by topic:\n"
+            + "    radius only      : { radius:90, showCenter:true, centerLabel:\"O\", radii:[{angle:0,label:\"r\"}] }\n"
+            + "    diameter         : { radius:90, showCenter:true, centerLabel:\"O\", showDiameter:true, diameterLabel:\"d\" }\n"
+            + "    sector 60 deg    : { radius:90, radii:[{angle:0,label:\"\"},{angle:60,label:\"\"}], sector:{startAngle:0,endAngle:60,fillColor:\"#fde68a\",showAngleArc:true,angleLabel:\"60 degrees\"} }\n"
+            + "    arc length       : { radius:90, arc:{startAngle:0,endAngle:120,color:\"#ef4444\",label:\"arc\"} }\n"
+            + "    plain circle     : { radius:90 }\n"
+            + "  NEVER use polygonDiagram to represent a circle — polygonDiagram is for polygons only.\n\n"
+            + "=== ANIMATION SCHEMA ===\n"
+            + "animation: { enabled: true, revealOrder: [\"fieldName\",...], highlight: \"fieldName\"? }\n"
+            + "revealOrder entries match data field names (e.g. \"axis\", \"ticks\", \"points\", \"filledCells\", \"rows\", \"cells\", \"bar\", \"shading\").\n\n"
+            + "=== OVERLAY / PERSIST SCHEMA ===\n"
+            + "To show a diagram building up across slides (e.g. draw triangle on slide 1, then add altitude on slide 2 without removing the triangle):\n"
+            + "- Add \"persist\": true to the BASE slide. The renderer saves this diagram as the frozen background.\n"
+            + "- Add \"overlay\": true to the NEXT slide. The renderer shows the persisted base frozen behind the new slide's sketch.\n"
+            + "- On the overlay slide, set hideSides: true in the triangle data so the triangle sides are not redrawn on top of the frozen base.\n"
+            + "- The overlay slide only renders its NEW elements (constructions, highlights, labels) with animation enabled.\n"
+            + "- Example: slide N = triangle with persist:true. Slide N+1 = triangle with overlay:true, hideSides:true, constructions:[{type:\"altitude\",from:\"A\",label:\"h\"}].\n"
+            + "- You can chain multiple overlay slides — each new overlay replaces the active overlay but keeps the same frozen base.\n\n"
+            + "=== LESSON STRUCTURE RULES ===\n"
+            + "1. Open with 1-2 avatar slides: a real-world hook or relatable problem. Never open with a formula or definition.\n"
+            + "2. Use 1-2 mathSketch explanation slides to introduce what each diagram element means.\n"
+            + "3. Worked example: sequence of mathSketch slides, one reasoning step per slide. Repeat the full diagram data field on every slide that reuses the same diagram.\n"
+            + "4. After every 1-2 steps, add a checkpoint: mathSketch with bottomPanel.type \"question\". Ask what to do next, not just fact recall.\n"
+            + "5. Introduce the formula only after at least one checkpoint. Use bottomPanel.type \"equation\" with KaTeX strings in the equations array.\n"
+            + "6. Scatter 3-4 interactivequestion slides through the lesson to keep engagement.\n"
+            + "7. Practice problem near the end: mathSketch, no highlight, shorter revealOrder, question panel with no hints. Student reasons independently.\n"
+            + "8. Close with an avatar summary slide and a recommendation slide.\n"
+            + "9. Generate at least 15 slides total.\n\n"
+            + "=== FIELD RULES ===\n"
+            + "- text field = natural spoken sentence the avatar says aloud. Speech-friendly: say 'x squared' not 'x^2', 'ninety degrees' not '90°'.\n"
+            + "- SVG labels = short plain strings only: 6 cm, x, 90 degrees, A, B, C, ?, base, height.\n"
+            + "- bottomPanel.type: explanation (intro), question (checkpoint), equation (formula), feedback (correction), freeText (open-ended typed answer with semantic check).\n"
+            + "- For freeText panels: include correctAnswer field and optional topic field.\n"
+            + "- layout: use \"persistentTop\" for worked examples and practice. Use \"fullDiagram\" for intro/concept slides with no interaction (caption-only).\n"
+            + "- For interactivequestion: text = avatar spoken intro, question = screen question (no prefix), url = correct answer.\n"
+            + "- Do NOT use images or videos for core math diagrams. Images only for real-world context.\n\n"
+            + "=== OUTPUT FORMAT ===\n"
+            + "Output a JSON array only. No markdown fences. No text outside the array.\n\n"
+            + "=== EXAMPLE TRANSCRIPT (abridged — adapt to the actual topic) ===\n"
+            + "[\n"
+            + "{ \"text\": \"Let's get started!\", \"module\": \"start\" },\n"
+            + "{ \"text\": \"Imagine you have some apples to share equally among friends.\", \"module\": \"avatar\", \"url\": \"title:Sharing Equally|Division splits a total into equal groups|Used every day when splitting food, time, or money\" },\n"
+            + "{ \"text\": \"Let me check something first.\", \"module\": \"interactivequestion\", \"question\": \"If you have 12 apples and share them equally with 3 friends, how many does each friend get?\", \"url\": \"4\" },\n"
+            + "{ \"text\": \"Let us count out eight objects and split them into two equal groups.\", \"module\": \"mathSketch\", \"sketchType\": \"countingObjects\", \"layout\": \"persistentTop\", \"data\": { \"objects\": 8, \"groups\": [{\"count\": 4, \"label\": \"Group 1\"}, {\"count\": 4, \"label\": \"Group 2\"}] }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"objects\", \"groups\"] }, \"bottomPanel\": { \"type\": \"explanation\", \"text\": \"We split 8 into 2 equal groups. Each group has 4.\" } },\n"
+            + "{ \"text\": \"Look at this ten frame and tell me what is missing.\", \"module\": \"mathSketch\", \"sketchType\": \"tenFrame\", \"layout\": \"persistentTop\", \"data\": { \"totalCells\": 10, \"filledCells\": 7, \"highlightCells\": [8,9,10], \"label\": \"7 + ? = 10\" }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"frame\", \"filledCells\", \"highlightCells\"] }, \"bottomPanel\": { \"type\": \"question\", \"text\": \"How many more dots are needed to make 10?\", \"options\": [\"2\", \"3\", \"4\", \"7\"], \"correctAnswer\": \"3\" } },\n"
+            + "{ \"text\": \"Let us show three fifths as a fraction bar.\", \"module\": \"mathSketch\", \"sketchType\": \"fractionBar\", \"layout\": \"persistentTop\", \"data\": { \"numerator\": 3, \"denominator\": 5, \"label\": \"3/5\" }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"bar\", \"shading\", \"label\"] }, \"bottomPanel\": { \"type\": \"explanation\", \"text\": \"Three out of five equal parts are shaded. This is three fifths.\" } },\n"
+            + "{ \"text\": \"See how 4 times 6 looks as an array of rows and columns.\", \"module\": \"mathSketch\", \"sketchType\": \"arrayGrid\", \"layout\": \"persistentTop\", \"data\": { \"rows\": 4, \"columns\": 6, \"rowLabel\": \"4 rows\", \"columnLabel\": \"6 columns\", \"cellLabelMode\": \"none\" }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"rows\", \"columns\", \"cells\"] }, \"bottomPanel\": { \"type\": \"question\", \"text\": \"4 groups of 6 — what is the total?\", \"options\": [\"20\",\"24\",\"18\",\"28\"], \"correctAnswer\": \"24\" } },\n"
+            + "{ \"text\": \"Let us balance both sides of the equation.\", \"module\": \"mathSketch\", \"sketchType\": \"balanceScale\", \"layout\": \"persistentTop\", \"data\": { \"left\": [{\"label\": \"x\", \"type\": \"variable\"}, {\"label\": \"3\", \"type\": \"number\"}], \"right\": [{\"label\": \"7\", \"type\": \"number\"}] }, \"animation\": { \"enabled\": true, \"highlight\": \"x\" }, \"bottomPanel\": { \"type\": \"question\", \"text\": \"To find x, what should we do to both sides?\", \"options\": [\"Add 3\",\"Subtract 3\",\"Multiply by 3\",\"Divide by 3\"], \"correctAnswer\": \"Subtract 3\" } },\n"
+            + "{ \"text\": \"Let us plot these coordinate points on the grid.\", \"module\": \"mathSketch\", \"sketchType\": \"coordinatePlane\", \"layout\": \"persistentTop\", \"data\": { \"xRange\": [-5,5], \"yRange\": [-5,5], \"points\": [{\"x\":1,\"y\":2,\"label\":\"(1,2)\"},{\"x\":3,\"y\":4,\"label\":\"(3,4)\"}] }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"grid\",\"axes\",\"points\"] }, \"bottomPanel\": { \"type\": \"explanation\", \"text\": \"Each point is named by its x value first, then its y value.\" } },\n"
+            + "{ \"text\": \"Now let us find the missing side of this right triangle.\", \"module\": \"mathSketch\", \"sketchType\": \"rightTriangle\", \"layout\": \"persistentTop\", \"data\": { \"points\": {\"A\":[100,240],\"B\":[100,80],\"C\":[380,240]}, \"labels\": {\"AB\":\"6 cm\",\"AC\":\"8 cm\",\"BC\":\"?\",\"angleA\":\"90 degrees\"}, \"showRightAngle\": true }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"AC\",\"AB\",\"BC\",\"angleA\"], \"highlight\": \"BC\" }, \"bottomPanel\": { \"type\": \"question\", \"text\": \"Which formula connects these three sides?\", \"options\": [\"a plus b equals c\",\"a squared plus b squared equals c squared\",\"a times b equals c\",\"c minus a equals b\"], \"correctAnswer\": \"a squared plus b squared equals c squared\" } },\n"
+            + "{ \"text\": \"Here is the formula that connects the three sides.\", \"module\": \"mathSketch\", \"sketchType\": \"rightTriangle\", \"layout\": \"persistentTop\", \"data\": { \"points\": {\"A\":[100,240],\"B\":[100,80],\"C\":[380,240]}, \"labels\": {\"AB\":\"a\",\"AC\":\"b\",\"BC\":\"c\"}, \"showRightAngle\": true }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"AC\",\"AB\",\"BC\"] }, \"bottomPanel\": { \"type\": \"equation\", \"text\": \"The Pythagoras theorem states:\", \"equations\": [\"a^2 + b^2 = c^2\"], \"revealMode\": \"oneByOne\" } },\n"
+            + "{ \"text\": \"Now let us try one on your own — no hints this time.\", \"module\": \"mathSketch\", \"sketchType\": \"rightTriangle\", \"layout\": \"persistentTop\", \"data\": { \"points\": {\"A\":[100,240],\"B\":[100,80],\"C\":[380,240]}, \"labels\": {\"AB\":\"5 cm\",\"AC\":\"12 cm\",\"BC\":\"?\",\"angleA\":\"90 degrees\"}, \"showRightAngle\": true }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"AC\",\"AB\",\"BC\"] }, \"bottomPanel\": { \"type\": \"freeText\", \"text\": \"What is the length of BC? Write your answer in centimetres.\", \"correctAnswer\": \"13 cm\", \"topic\": \"Pythagoras theorem\" } },\n"
+            + "{ \"text\": \"Let us look at the shapes around us.\", \"module\": \"mathSketch\", \"sketchType\": \"shapeSet\", \"layout\": \"fullDiagram\", \"data\": { \"shapes\": [\"circle\",\"square\",\"triangle\",\"rectangle\",\"pentagon\",\"hexagon\"], \"labels\": [\"Circle\",\"Square\",\"Triangle\",\"Rectangle\",\"Pentagon\",\"Hexagon\"], \"highlightShape\": \"triangle\" }, \"animation\": { \"enabled\": true } },\n"
+            + "{ \"text\": \"Let us look at the sides of a rectangle.\", \"module\": \"mathSketch\", \"sketchType\": \"polygonDiagram\", \"layout\": \"persistentTop\", \"data\": { \"shape\": \"rectangle\", \"width\": 200, \"height\": 100, \"labels\": [\"8 cm\",\"4 cm\",\"8 cm\",\"4 cm\"], \"showArea\": false }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"sides\",\"labels\"] }, \"bottomPanel\": { \"type\": \"question\", \"text\": \"What is the perimeter of this rectangle?\", \"options\": [\"12 cm\",\"24 cm\",\"32 cm\",\"16 cm\"], \"correctAnswer\": \"24 cm\" } },\n"
+            + "{ \"text\": \"Here is an equilateral triangle — all three sides are equal.\", \"module\": \"mathSketch\", \"sketchType\": \"triangle\", \"layout\": \"persistentTop\", \"data\": { \"points\": {\"A\":[120,240],\"B\":[240,60],\"C\":[360,240]}, \"labels\": {\"AB\":\"6 cm\",\"BC\":\"6 cm\",\"CA\":\"6 cm\"}, \"angles\": {\"A\":\"60 degrees\",\"B\":\"60 degrees\",\"C\":\"60 degrees\"}, \"showArcAt\": [\"A\",\"B\",\"C\"], \"triangleType\": \"equilateral\" }, \"animation\": { \"enabled\": true, \"revealOrder\": [\"AB\",\"BC\",\"CA\",\"A\",\"B\",\"C\"] }, \"bottomPanel\": { \"type\": \"explanation\", \"text\": \"An equilateral triangle has three equal sides and three equal angles of 60 degrees each.\" } },\n"
+            + "{ \"text\": \"Brilliant work today! Here is a summary of what we covered.\", \"module\": \"avatar\", \"url\": \"title:Summary|Key steps we used|Real-world uses of this concept\" },\n"
+            + "{ \"text\": \"Would you like to explore more?\", \"module\": \"recommendation\", \"options\": \"topic1;topic2;topic3;topic4\" },\n"
+            + "{ \"text\": \"Thank you for learning with me today.\", \"module\": \"end\" }\n"
+            + "]";
+
+        opts.Messages.Add(new ChatMessage(ChatRole.User, userMessage));
+        var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", opts);
+        return response.Value.Choices.First().Message.Content;
+    }
+
+    private async Task<string> GetGeneralTranscriptAsync(string query, string priorContext)
+    {
+        var opts = new ChatCompletionsOptions { Temperature = 0.001f, MaxTokens = 4000 };
 
         string systemPrompt = "You are a teacher who uses a creative lesson combining images, videos and text to teach about any topic.";
         if (!string.IsNullOrEmpty(priorContext))
@@ -337,8 +486,8 @@ public class TranscriptController : ControllerBase
                 + "\nIf the student has clearly covered related content before, open the lesson by briefly acknowledging what they already know (don't say last lesson because this context can be from any previous bunch of lessons any time ago), build the new lesson's content on top of what the student already has covered since you are the teacher, and connect it to this new topic. Otherwise start normally. Do not force a connection if the prior context is unrelated. If the previous topics are connected to the current one, then not just at the start, but you can make more references to older lessons at any point in the lesson.";
         }
 
-        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.System, systemPrompt));
-        chatCompletionsOptions.Messages.Add(new ChatMessage(ChatRole.User,
+        opts.Messages.Add(new ChatMessage(ChatRole.System, systemPrompt));
+        opts.Messages.Add(new ChatMessage(ChatRole.User,
         $@"
         give me a lesson transcript for the topic {query} including google images, generated images, YouTube videos, quiz questions, interactive questions, and recommendations strictly similar to the below json template. If you want to show images or a video, please only give super specific prompt for image search or video search in Google search api, I will use the prompt separately to call search api. If a list has to be shown in image, split each item of list into a separate transcript item. Finish with a summary text also. Focus on storytelling, make it engaging and fun. If applicable, use examples. If applicable, talk about applications. If math or formula is involved, the text part should sound correct when converted to speech. Eg. should be x squared instead of x2. should be two x instead of 2x. At the end, before Thank you slide, provide 4 options to deepdive on a particular part of lesson or pivot to a related topic. For genimage, make sure to have atleast 4-5 lines of text field to speak (natural like a teacher would use it to explain the concept). The text must NEVER reference the image directly — never say 'in this generated image', 'in this image', 'as you can see in this illustration', 'here is a generated image', 'this image shows', or any similar phrase. Instead, speak as if you are naturally explaining the concept to a student, as though the image is just there in the background. Start mid-thought, e.g. 'One of the most fascinating things about X is...' or 'Think about how Y works in real life...'. Provide a detailed image generation prompt in the url field. Keep the generated image kids friendly like it's from a science book. The generated image should not have any text on it strictly.
         DEPTH REQUIREMENTS: Generate at least 20 slides total (not counting quiz or interactive question slides). Every concept must include: why it matters in the real world, a concrete example with numbers or names, and any common misconception students have. Where relevant, include historical context or who discovered it.
@@ -370,9 +519,8 @@ public class TranscriptController : ControllerBase
         ]
         "));
 
-        var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", chatCompletionsOptions);
-        var reply = response.Value.Choices.First().Message.Content;
-        return reply;
+        var response = await _openAiClient.GetChatCompletionsAsync("gpt-5", opts);
+        return response.Value.Choices.First().Message.Content;
     }
 
     [HttpGet("CheckAnswer")]
@@ -395,6 +543,7 @@ public class TranscriptController : ControllerBase
         return reply.Contains("true");
     }
 
+    //https://46qcctwitk.execute-api.us-east-2.amazonaws.com/test
     [HttpGet("CheckAnswerWithExplanation")]
     public async Task<IActionResult> CheckAnswerWithExplanation([FromQuery] string userAnswer, [FromQuery] string correctAnswer, [FromQuery] string question, [FromQuery] string topic)
     {
@@ -2118,6 +2267,21 @@ public class TranscriptItem
     public string? Url { get; set; }
     public string? Answer { get; set; }
     public string? Options { get; set; }
+    // mathSketch fields
+    [JsonPropertyName("id")]
+    public string? Id { get; set; }
+    [JsonPropertyName("diagramId")]
+    public string? DiagramId { get; set; }
+    [JsonPropertyName("sketchType")]
+    public string? SketchType { get; set; }
+    [JsonPropertyName("layout")]
+    public string? Layout { get; set; }
+    [JsonPropertyName("data")]
+    public JsonElement? Data { get; set; }
+    [JsonPropertyName("animation")]
+    public JsonElement? Animation { get; set; }
+    [JsonPropertyName("bottomPanel")]
+    public JsonElement? BottomPanel { get; set; }
 }
 
 public class TranscriptWrapper

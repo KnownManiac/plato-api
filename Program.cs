@@ -91,21 +91,21 @@ builder.Services.AddSingleton(new SecretsConfig(ttsKey, openAiKey, azureOpenAiKe
 
 // // Load PFX Certificate
 // uncomment 90-102 for deployment.
-string pfxPath = "/home/girinath19/certs/certificate.pfx";
-string pfxPassword = "Girinath1!"; // Use environment variables for security
+// string pfxPath = "/home/girinath19/certs/certificate.pfx";
+// string pfxPassword = "Girinath1!"; // Use environment variables for security
 
-builder.WebHost.ConfigureKestrel(serverOptions =>
-{
-    serverOptions.ListenAnyIP(5001, listenOptions =>
-    {
-        var cert = new X509Certificate2(pfxPath, pfxPassword,
-            X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
-        listenOptions.UseHttps(cert);
-    });
-});
+// builder.WebHost.ConfigureKestrel(serverOptions =>
+// {
+//     serverOptions.ListenAnyIP(5001, listenOptions =>
+//     {
+//         var cert = new X509Certificate2(pfxPath, pfxPassword,
+//             X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
+//         listenOptions.UseHttps(cert);
+//     });
+// });
 var app = builder.Build();
 //add https for deployment
-app.Urls.Add("https://0.0.0.0:5001"); // Listen on all interfaces on port 5000
+app.Urls.Add("http://0.0.0.0:5001"); // Listen on all interfaces on port 5000
 
 app.UseCors("AllowSpecificOrigins");
 app.UseAuthentication();

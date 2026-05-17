@@ -1,8 +1,8 @@
 {
   "version": 2,
-  "dgSpecHash": "DV///IxoDZ5evBl5xTkyfLLN6gb3FN9ZFjwweCeDfJO183ZZO317/qWXoPNvcc3w/jizHiUwjBHWWfFNfJl3Fw==",
+  "dgSpecHash": "HrUy9shQKWzc2XBaqnAiswjnM73c3N4BmupmFBTp5xvHCsR2CadUdnlpDVBuaPohTXwntSGa1F8RukTHxrqBZA==",
   "success": true,
-  "projectFilePath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato18api-backup/plato-api/plato18api.csproj",
+  "projectFilePath": "/Users/girinathravichandran/Desktop/stealth/code/plato18 copy 2/plato-api/plato18api.csproj",
   "expectedPackageFiles": [
     "/Users/girinathravichandran/.nuget/packages/azure.ai.openai/1.0.0-beta.6/azure.ai.openai.1.0.0-beta.6.nupkg.sha512",
     "/Users/girinathravichandran/.nuget/packages/azure.core/1.44.1/azure.core.1.44.1.nupkg.sha512",
