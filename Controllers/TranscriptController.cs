@@ -55,6 +55,7 @@ public class TranscriptController : ControllerBase
     private readonly Microsoft.Azure.Cosmos.Container _usersContainer;
     private readonly Microsoft.Azure.Cosmos.Container _requestsContainer;
     private readonly string _supermemoryApiKey;
+    private readonly MathLessonOrchestrator _mathOrchestrator;
 
     private readonly List<string> _whitelistedEmails = new()
     {
@@ -78,6 +79,7 @@ public class TranscriptController : ControllerBase
         _openAiClient = openAIClient;
         _secretsConfig = secretsConfig;
         _supermemoryApiKey = secretsConfig.SupermemoryApiKey;
+        _mathOrchestrator = new MathLessonOrchestrator(openAIClient, secretsConfig.FalAiKey);
         _qdrantKey = "";
         _qdrantEndpoint = "feda3c63-0619-4c18-8400-36a18ad1a127.europe-west3-0.gcp.cloud.qdrant.io";
         var restUri = new UriBuilder(_qdrantEndpoint) { Port = 6334 }.Uri.ToString();
@@ -326,7 +328,7 @@ public class TranscriptController : ControllerBase
         var (isMath, gradeBand) = await ClassifyIntentAsync(query);
 
         if (isMath)
-            return await GetMathTranscriptAsync(query, gradeBand, priorContext);
+            return await _mathOrchestrator.GenerateLessonWithSketchesAsync(query, gradeBand, priorContext);
         else
             return await GetGeneralTranscriptAsync(query, priorContext);
     }
@@ -1360,8 +1362,8 @@ Return only the image prompt, no extra explanation."));
         }
 
         string apiKey = _secretsConfig.ElevenLabsApiKey;
-        //string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
-        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "mcXfdl3fJTBW24JkkLwE" : request.VoiceId;        
+        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
+        //string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "mcXfdl3fJTBW24JkkLwE" : request.VoiceId;        
         
         string elevenLabsUrl = $"https://api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps";
 
@@ -1374,7 +1376,7 @@ Return only the image prompt, no extra explanation."));
             {
                 stability = 0.5,
                 similarity_boost = 0.75,
-                speed = 0.75
+                //speed = 0.75
             }
         };
 
