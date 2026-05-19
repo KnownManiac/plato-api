@@ -1357,100 +1357,119 @@ Return only the image prompt, no extra explanation."));
     public async Task<IActionResult> SynthesizeSpeech([FromBody] ElevenLabsSynthesizeRequest request)
     {
         if (request == null || string.IsNullOrWhiteSpace(request.Text))
-        {
             return BadRequest("Invalid request payload.");
-        }
 
-        string apiKey = _secretsConfig.ElevenLabsApiKey;
-        string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "Xb7hH8MSUJpSbSDYk0k2" : request.VoiceId;
-        //string voiceId = string.IsNullOrWhiteSpace(request.VoiceId) ? "mcXfdl3fJTBW24JkkLwE" : request.VoiceId;        
-        
-        string elevenLabsUrl = $"https://api.elevenlabs.io/v1/text-to-speech/{voiceId}/with-timestamps";
+        string apiKey = _secretsConfig.OpenAIKey;
 
-        Console.WriteLine(elevenLabsUrl);
-        var elevenLabsBody = new
+        var ttsBody = new
         {
-            text = request.Text,
-            model_id = "eleven_monolingual_v1",
-            voice_settings = new
-            {
-                stability = 0.5,
-                similarity_boost = 0.75,
-                //speed = 0.75
-            }
+            model = "gpt-4o-mini-tts",
+            input = request.Text,
+            voice = "shimmer",
+            response_format = "mp3"
         };
 
-        var jsonPayload = JsonSerializer.Serialize(elevenLabsBody);
+        var jsonPayload = System.Text.Json.JsonSerializer.Serialize(ttsBody);
         var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-        using (var httpClient = new HttpClient())
+        using var httpClient = new HttpClient();
+        httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
+
+        try
         {
-            httpClient.DefaultRequestHeaders.Add("xi-api-key", apiKey);
-            httpClient.DefaultRequestHeaders.Add("Accept", "application/json");
-
-            try
+            var response = await httpClient.PostAsync("https://api.openai.com/v1/audio/speech", content);
+            if (!response.IsSuccessStatusCode)
             {
-                var response = await httpClient.PostAsync(elevenLabsUrl, content);
-                var responseBody = await response.Content.ReadAsStringAsync();
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    return StatusCode((int)response.StatusCode, responseBody);
-                }
-
-                var elevenLabsResponse = JsonSerializer.Deserialize<ElevenLabsResponse>(responseBody);
-                if (elevenLabsResponse == null || elevenLabsResponse.AudioBase64 == null || elevenLabsResponse.Alignment == null)
-                {
-                    return StatusCode(500, "Invalid response from ElevenLabs.");
-                }
-
-                // Group character-level alignment into word-level timing
-                var chars = elevenLabsResponse.Alignment.Characters;
-                var startTimes = elevenLabsResponse.Alignment.CharacterStartTimesSeconds;
-                var endTimes = elevenLabsResponse.Alignment.CharacterEndTimesSeconds;
-
-                var wordStartTimes = new List<double>();
-                var wordEndTimes = new List<double>();
-
-                double? currentWordStart = null;
-                double currentWordEnd = 0;
-
-                for (int i = 0; i < chars.Count; i++)
-                {
-                    if (chars[i] == " " || chars[i] == "\n")
-                    {
-                        if (currentWordStart.HasValue)
-                        {
-                            wordStartTimes.Add(currentWordStart.Value);
-                            wordEndTimes.Add(currentWordEnd);
-                            currentWordStart = null;
-                        }
-                    }
-                    else
-                    {
-                        if (!currentWordStart.HasValue)
-                            currentWordStart = startTimes[i];
-                        currentWordEnd = endTimes[i];
-                    }
-                }
-                // Flush last word
-                if (currentWordStart.HasValue)
-                {
-                    wordStartTimes.Add(currentWordStart.Value);
-                    wordEndTimes.Add(currentWordEnd);
-                }
-
-                return Ok(new SynthesizeResponse
-                {
-                    AudioContent = elevenLabsResponse.AudioBase64,
-                    WordStartTimes = wordStartTimes.ToArray(),
-                    WordEndTimes = wordEndTimes.ToArray()
-                });
+                var errorBody = await response.Content.ReadAsStringAsync();
+                return StatusCode((int)response.StatusCode, errorBody);
             }
-            catch (Exception ex)
+
+            var audioBytes = await response.Content.ReadAsByteArrayAsync();
+            var audioBase64 = Convert.ToBase64String(audioBytes);
+
+            // Estimate word-level timing: ~2.5 words/sec, duration proportional to char count
+            var words = request.Text.Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            var wordStartTimes = new double[words.Length];
+            var wordEndTimes = new double[words.Length];
+            double elapsed = 0.05;
+            for (int i = 0; i < words.Length; i++)
             {
-                return StatusCode(500, $"Internal Server Error: {ex.Message}");
+                // ~60ms per char + 80ms base gives natural variation without Whisper
+                double dur = words[i].Length * 0.06 + 0.08;
+                wordStartTimes[i] = elapsed;
+                wordEndTimes[i] = elapsed + dur;
+                elapsed = wordEndTimes[i] + 0.02;
             }
+
+            return Ok(new SynthesizeResponse
+            {
+                AudioContent = audioBase64,
+                WordStartTimes = wordStartTimes,
+                WordEndTimes = wordEndTimes
+            });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, $"Internal Server Error: {ex.Message}");
+        }
+    }
+
+    [HttpPost("synthesize-stream")]
+    public async Task SynthesizeSpeechStream([FromBody] ElevenLabsSynthesizeRequest request)
+    {
+        if (request == null || string.IsNullOrWhiteSpace(request.Text))
+        {
+            Response.StatusCode = 400;
+            return;
+        }
+
+        string apiKey = _secretsConfig.OpenAIKey;
+        var ttsBody = new
+        {
+            model = "gpt-4o-mini-tts",
+            input = request.Text,
+            voice = "nova",
+            response_format = "mp3",
+            instructions = "You are an enthusiastic, warm math tutor speaking directly to a student. Speak with genuine excitement about the topic — vary your pitch and pace, stress key words naturally, and sound like you truly love teaching this. Be encouraging and energetic, never monotone."
+        };
+        var jsonPayload = System.Text.Json.JsonSerializer.Serialize(ttsBody);
+
+        using var httpClient = new HttpClient();
+        httpClient.DefaultRequestHeaders.Add("Authorization", $"Bearer {apiKey}");
+
+        var requestMsg = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/audio/speech")
+        {
+            Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+        };
+
+        try
+        {
+            var openAiResponse = await httpClient.SendAsync(requestMsg, HttpCompletionOption.ResponseHeadersRead, HttpContext.RequestAborted);
+
+            if (!openAiResponse.IsSuccessStatusCode)
+            {
+                var errBody = await openAiResponse.Content.ReadAsStringAsync();
+                _logger.LogError("OpenAI TTS stream error {Status}: {Body}", openAiResponse.StatusCode, errBody);
+                Response.StatusCode = (int)openAiResponse.StatusCode;
+                return;
+            }
+
+            Response.ContentType = "audio/mpeg";
+            Response.Headers["Cache-Control"] = "no-cache";
+            Response.Headers["X-Accel-Buffering"] = "no";
+
+            await using var stream = await openAiResponse.Content.ReadAsStreamAsync(HttpContext.RequestAborted);
+            await stream.CopyToAsync(Response.Body, HttpContext.RequestAborted);
+        }
+        catch (OperationCanceledException)
+        {
+            // Client disconnected — no-op
+        }
+        catch (Exception ex)
+        {
+            if (!Response.HasStarted)
+                Response.StatusCode = 500;
+            _logger.LogError(ex, "Error in synthesize-stream");
         }
     }
 
