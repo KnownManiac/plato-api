@@ -581,7 +581,7 @@ public class TranscriptController : ControllerBase
         {
             string imagePrompt = await CallOpenAPIForAnswerImagePrompt(correctAnswer, question, topic);
             string falApiKey = _secretsConfig.FalAiKey;
-            string falEndpoint = "https://fal.run/fal-ai/nano-banana-2";
+            string falEndpoint = "https://fal.run/fal-ai/flux-1/schnell";
 
             using var httpClient = new HttpClient();
             httpClient.DefaultRequestHeaders.Add("Authorization", $"Key {falApiKey}");
